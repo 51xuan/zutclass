@@ -8,17 +8,16 @@ import 'zut_jw_parser.dart';
 
 enum ZutPortalMode { schedule, idleClassrooms }
 
-enum _ZutChannel { portal, webvpn, campusJw }
+enum _ZutChannel { portal, webvpn, emapHome }
 
 /// Interactive WebView for official Zhongyuan University of Technology portals:
-/// - Primary (5G/IPv6 + Wi-Fi): https://i.zut.edu.cn/jwapp/sys/wdkb/*default/index.do
-/// - Idle Classrooms:           https://i.zut.edu.cn/jwapp/sys/kxjas/*default/index.do
-/// - WebVPN fallback:           https://wpn.zut.edu.cn/login?cas_login=true
-/// - Campus-only alias:         https://jw.zut.edu.cn/jwapp/sys/wdkb/*default/index.do
+/// - Primary (`i.zut.edu.cn/login`): Enters 中原工学院网上办事服务大厅 so Wisedu
+///   issues the proper `_WEU` app-bound cookie via `/appShow?appId=...` (avoiding 403).
+/// - WebVPN (`wpn.zut.edu.cn/login?cas_login=true`): Works on 5G/off-campus networks.
+/// - EmapHome (`i.zut.edu.cn/jwapp/sys/emaphome/portal/index.do`): Direct JW portal.
 ///
-/// The student completes the official authserver.zut.edu.cn login and slider
-/// verification directly; once authenticated, a single tap extracts the
-/// structured timetable via Wisedu's standard wdkb endpoints.
+/// Injects a same-tab navigation shim (`window.open` & `target="_blank"`) so
+/// clicking app cards inside 融合门户 or WebVPN opens cleanly inside this WebView.
 class ZutJwWebViewScreen extends StatefulWidget {
   const ZutJwWebViewScreen({
     super.key,
@@ -32,9 +31,6 @@ class ZutJwWebViewScreen extends StatefulWidget {
 }
 
 class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
-  static const _wdkbPath = '/jwapp/sys/wdkb/*default/index.do';
-  static const _kxjasPath = '/jwapp/sys/kxjas/*default/index.do';
-
   late final WebViewController _controller;
   _ZutChannel _channel = _ZutChannel.portal;
   String _currentUrl = '';
@@ -44,24 +40,51 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
   String? _statusNote;
 
   String _urlFor(_ZutChannel channel) {
-    final path = widget.mode == ZutPortalMode.schedule ? _wdkbPath : _kxjasPath;
     return switch (channel) {
-      _ZutChannel.portal => 'https://i.zut.edu.cn$path',
+      _ZutChannel.portal => 'https://i.zut.edu.cn/login',
       _ZutChannel.webvpn => 'https://wpn.zut.edu.cn/login?cas_login=true',
-      _ZutChannel.campusJw => 'https://jw.zut.edu.cn$path',
+      _ZutChannel.emapHome =>
+        'https://i.zut.edu.cn/jwapp/sys/emaphome/portal/index.do',
     };
   }
 
-  bool get _canExtract {
-    if (_pageHasError) return false;
+  bool get _isOnLogin {
     final lower = _currentUrl.toLowerCase();
-    if (lower.contains('authserver.zut.edu.cn') || lower.contains('/login')) {
-      return false;
-    }
+    return lower.contains('authserver.zut.edu.cn') ||
+        lower.endsWith('/login') ||
+        lower.contains('/login?');
+  }
+
+  bool get _isOnWdkb => _currentUrl.toLowerCase().contains('wdkb');
+
+  bool get _canExtract {
+    if (_pageHasError || _isOnLogin) return false;
+    final lower = _currentUrl.toLowerCase();
     return lower.contains('i.zut.edu.cn') ||
         lower.contains('jw.zut.edu.cn') ||
         lower.contains('wpn.zut.edu.cn');
   }
+
+  static const _sameTabShimJs = r'''
+(function() {
+  if (window.__zutSameTabInstalled) return;
+  window.__zutSameTabInstalled = true;
+  window.open = function(url) {
+    if (url && typeof url === 'string') {
+      window.location.href = url;
+    }
+    return window;
+  };
+  document.addEventListener('click', function(e) {
+    var el = e.target;
+    while (el && el.tagName !== 'A') el = el.parentElement;
+    if (el && el.href && el.target === '_blank') {
+      e.preventDefault();
+      window.location.href = el.href;
+    }
+  }, true);
+})();
+''';
 
   @override
   void initState() {
@@ -86,30 +109,34 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
           },
           onPageFinished: (url) async {
             if (!mounted) return;
+            try {
+              await _controller.runJavaScript(_sameTabShimJs);
+            } catch (_) {}
+
             var hasError = false;
             try {
               final check = await _controller.runJavaScriptReturningResult(
-                r"(function(){var t=(document.body&&document.body.innerText)||''; return t.indexOf('出错啦')>=0||t.indexOf('错误代码：502')>=0||t.indexOf('没有对IPv6进行发布')>=0;})()",
+                r"(function(){var t=(document.body&&document.body.innerText)||''; return t.indexOf('出错啦')>=0||t.indexOf('错误代码：502')>=0||t.indexOf('没有对IPv6进行发布')>=0||t.indexOf('错误403')>=0||t.indexOf('无权限，服务器拒绝处理')>=0;})()",
               );
               hasError = check == true || '$check' == 'true';
             } catch (_) {}
+
             if (!mounted) return;
             setState(() {
               _currentUrl = url;
               _pageHasError = hasError;
               if (hasError) {
                 _statusNote =
-                    '当前线路返回错误，请切换上方「融合门户」或「WebVPN」线路重试';
-              } else if (url.contains('authserver.zut.edu.cn')) {
+                    '当前页面受限(403/502)，请切换上方「融合门户」或「WebVPN」并从大厅点开「我的课表」';
+              } else if (_isOnLogin) {
                 _statusNote = '请在页面中完成中原工学院统一身份认证登录与滑块验证';
-              } else if (url.contains('wpn.zut.edu.cn') &&
-                  !url.contains('wdkb')) {
+              } else if (_isOnWdkb) {
+                _statusNote = '已打开「我的课表」！点击下方按钮一键提取本学期课表';
+              } else if (widget.mode == ZutPortalMode.idleClassrooms) {
+                _statusNote = '登录大厅后，搜索或点击「空闲教室」即可查看实时空教室';
+              } else {
                 _statusNote =
-                    'WebVPN 登录后，请先在门户里点开「我的课表」，再点下方提取按钮';
-              } else if (_canExtract) {
-                _statusNote = widget.mode == ZutPortalMode.schedule
-                    ? '已进入中原工学院教务系统，点击下方按钮一键提取本学期课表'
-                    : '已进入中原工学院空闲教室查询系统';
+                    '已登录！请在页面内点开「我的课表」（或直接点下方按钮尝试自动定位提取）';
               }
             });
           },
@@ -130,14 +157,14 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
   String _channelLabel(_ZutChannel c) => switch (c) {
     _ZutChannel.portal => '融合门户 (推荐)',
     _ZutChannel.webvpn => 'WebVPN',
-    _ZutChannel.campusJw => '校内教务',
+    _ZutChannel.emapHome => '教务大厅',
   };
 
   Future<void> _extractSchedule() async {
     if (_extracting) return;
     setState(() {
       _extracting = true;
-      _statusNote = '正在读取当前学期与个人课表数据...';
+      _statusNote = '正在查找课表应用权限并提取当前学期课表...';
     });
 
     const js = r'''
@@ -145,35 +172,86 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
   try {
     const href = window.location.href;
     const marker = '/jwapp/sys/wdkb/';
+    let base = '';
     const idx = href.indexOf(marker);
-    const base = idx >= 0 ? href.substring(0, idx + marker.length) : '/jwapp/sys/wdkb/';
+    if (idx >= 0) {
+      base = href.substring(0, idx + marker.length);
+    } else {
+      // On portal homepage (i.zut.edu.cn/new/index.html), try locating wdkb appId
+      // and calling /appShow?appId=... first so Wisedu issues the app-bound _WEU cookie.
+      try {
+        const searchRes = await fetch('/jsonp/serviceSearchCustom.json?searchKey=%E8%AF%BE%E8%A1%A8&pageNumber=1&pageSize=20', {
+          credentials: 'include'
+        });
+        if (searchRes.ok) {
+          const sJson = await searchRes.json();
+          const list = (sJson && sJson.hasLogin !== false && (sJson.data || sJson.rows || (sJson.datas && sJson.datas.rows))) || [];
+          for (const app of list) {
+            const name = String(app.appName || app.name || '');
+            const url = String(app.openUrl || app.appUrl || '');
+            const appId = String(app.appId || app.id || '');
+            if ((name.includes('我的课表') || url.includes('wdkb')) && appId) {
+              await fetch('/appShow?appId=' + encodeURIComponent(appId), { credentials: 'include' });
+              break;
+            }
+          }
+        }
+      } catch (_) {}
+      base = '/jwapp/sys/wdkb/';
+    }
+
+    const commonHeaders = {
+      'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+      'X-Requested-With': 'XMLHttpRequest'
+    };
 
     const termRes = await fetch(base + 'modules/jshkcb/dqxnxq.do', {
       method: 'POST',
       credentials: 'include',
-      headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'}
+      headers: commonHeaders
     });
-    const termJson = await termRes.json();
-    const rows = (termJson && termJson.datas && termJson.datas.dqxnxq && termJson.datas.dqxnxq.rows) || [];
-    const xnxqdm = rows.length > 0 ? (rows[0].DM || rows[0].XNXQDM || '') : '';
+    if (termRes.status === 403) {
+      return JSON.stringify({
+        ok: false,
+        needOpenApp: true,
+        error: '需要先在上方网页中点开「我的课表」应用获取权限(_WEU)，打开看到课表后再点提取！'
+      });
+    }
+    const termText = await termRes.text();
+    let xnxqdm = '';
+    try {
+      const termJson = JSON.parse(termText);
+      const rows = (termJson && termJson.datas && termJson.datas.dqxnxq && termJson.datas.dqxnxq.rows) || [];
+      if (rows.length > 0) xnxqdm = rows[0].DM || rows[0].XNXQDM || '';
+    } catch (_) {}
 
     const body = xnxqdm ? ('XNXQDM=' + encodeURIComponent(xnxqdm)) : '';
-    let kbRes = await fetch(base + 'modules/xskcb/xskcb.do', {
-      method: 'POST',
-      credentials: 'include',
-      headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'},
-      body
-    });
-    let kbJson = await kbRes.json();
-    const primaryRows = (kbJson && kbJson.datas && kbJson.datas.xskcb && kbJson.datas.xskcb.rows) || [];
-    if (!primaryRows.length) {
-      kbRes = await fetch(base + 'modules/xskcb/cxxszhxqkb.do', {
+    let kbJson = null;
+    for (const ep of ['modules/xskcb/xskcb.do', 'modules/xskcb/cxxszhxqkb.do']) {
+      const kbRes = await fetch(base + ep, {
         method: 'POST',
         credentials: 'include',
-        headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'},
+        headers: commonHeaders,
         body
       });
-      kbJson = await kbRes.json();
+      if (!kbRes.ok) continue;
+      try {
+        const parsed = await kbRes.json();
+        const d = parsed && parsed.datas;
+        const rows = (d && ((d.xskcb && d.xskcb.rows) || (d.cxxszhxqkb && d.cxxszhxqkb.rows))) || [];
+        if (rows.length > 0) {
+          kbJson = parsed;
+          break;
+        }
+      } catch (_) {}
+    }
+
+    if (!kbJson) {
+      return JSON.stringify({
+        ok: false,
+        needOpenApp: true,
+        error: '请先在页面内点进「我的课表」并确认页面已显示课表，再点下方提取按钮。'
+      });
     }
     return JSON.stringify({ok: true, xnxqdm: xnxqdm, payload: kbJson});
   } catch (e) {
@@ -190,7 +268,10 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
       }
       final wrapper = jsonDecode(text) as Map<String, dynamic>;
       if (wrapper['ok'] != true) {
-        throw Exception(wrapper['error'] ?? '教务返回异常');
+        if (mounted) {
+          setState(() => _statusNote = '${wrapper['error'] ?? '提取未成功，请先点开我的课表'}');
+        }
+        return;
       }
       final courses = ZutJwParser.parseWiseduJson(
         jsonEncode(wrapper['payload']),
@@ -198,7 +279,7 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
       if (courses.isEmpty) {
         if (mounted) {
           setState(() {
-            _statusNote = '未检测到课程数据，请确认页面已显示个人课表后再点击提取';
+            _statusNote = '未检测到课程数据，请先在页面点开「我的课表」看到课程后再点提取';
           });
         }
         return;
@@ -260,6 +341,15 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
         title: Text(isSchedule ? '中工教务导入课表' : '中工官方空闲教室'),
         actions: [
           IconButton(
+            tooltip: '网页后退',
+            icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 18),
+            onPressed: () async {
+              if (await _controller.canGoBack()) {
+                await _controller.goBack();
+              }
+            },
+          ),
+          IconButton(
             tooltip: '刷新',
             icon: const Icon(Icons.refresh_rounded),
             onPressed: () => _controller.reload(),
@@ -303,9 +393,9 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
                     Icon(
                       _pageHasError
                           ? Icons.error_outline_rounded
-                          : (_canExtract
+                          : (_isOnWdkb
                                 ? Icons.verified_user_outlined
-                                : Icons.lock_outline_rounded),
+                                : Icons.info_outline_rounded),
                       size: 18,
                       color: _pageHasError ? scheme.error : null,
                     ),
@@ -339,9 +429,11 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
                         )
                       : const Icon(Icons.download_done_rounded),
                   label: Text(
-                    _canExtract
+                    _isOnWdkb
                         ? '一键提取当前学期课表'
-                        : '请先完成上方中工统一身份认证登录',
+                        : (_canExtract
+                              ? '尝试提取课表（建议先点开“我的课表”）'
+                              : '请先完成上方中工统一身份认证登录'),
                   ),
                 ),
               ),
