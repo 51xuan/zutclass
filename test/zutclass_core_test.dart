@@ -1,0 +1,182 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:zutclass/core/models/course.dart';
+import 'package:zutclass/core/models/electricity_model.dart';
+import 'package:zutclass/core/models/friend_schedule.dart';
+import 'package:zutclass/core/models/zut_calendar.dart';
+import 'package:zutclass/data/zut_electricity_service.dart';
+import 'package:zutclass/data/zut_jw_parser.dart';
+
+void main() {
+  group('ZutBellPresets', () {
+    test('matches official ZUT Longhu and Zhongyuan bell schedules', () {
+      expect(ZutBellPresets.longhu.first.startText, '08:30');
+      expect(ZutBellPresets.longhu[1].endText, '10:10');
+      expect(ZutBellPresets.longhu[8].startText, '18:00');
+      expect(ZutBellPresets.longhu[9].endText, '19:40');
+
+      expect(ZutBellPresets.zhongyuan.first.startText, '08:00');
+      expect(ZutBellPresets.zhongyuan[1].endText, '09:40');
+      expect(ZutBellPresets.zhongyuan[8].startText, '19:00');
+      expect(ZutBellPresets.zhongyuan[9].endText, '20:30');
+    });
+  });
+
+  group('ZutJwParser', () {
+    test('parses Wisedu Ehall xskcb JSON with bitmask and Chinese weeks', () {
+      final sample = jsonEncode({
+        'datas': {
+          'xskcb': {
+            'rows': [
+              {
+                'KCM': '数据结构',
+                'SKJS': '张教授',
+                'JASMC': '3号教学组团 302',
+                'SKXQ': 2,
+                'KSJC': 1,
+                'JSJC': 2,
+                'SKZC': '1111111100000000',
+                'XF': '3.5',
+              },
+              {
+                'KCM': '大学物理实验',
+                'SKJS': '李老师',
+                'JASMC': '实验楼 203',
+                'SKXQ': 4,
+                'KSJC': 5,
+                'JSJC': 6,
+                'ZCMC': '1-15周(单)',
+              },
+            ],
+          },
+        },
+      });
+
+      final courses = ZutJwParser.parseWiseduJson(sample);
+      expect(courses, hasLength(2));
+      expect(courses[0].name, '数据结构');
+      expect(courses[0].weeks, [1, 2, 3, 4, 5, 6, 7, 8]);
+      expect(courses[0].credit, 3.5);
+      expect(courses[1].weeks, [1, 3, 5, 7, 9, 11, 13, 15]);
+    });
+
+    test('parses WakeUp CSV and exports valid ICS', () {
+      const csv = '''
+课程名称,星期,开始节数,结束节数,老师,地点,周数
+高等数学,1,1,2,王老师,2号教学组团 201,1-16周
+''';
+      final courses = ZutJwParser.parseWakeUpCsv(csv);
+      expect(courses, hasLength(1));
+      expect(courses.first.room, '2号教学组团 201');
+      expect(courses.first.weeks.length, 16);
+
+      final ics = ZutJwParser.exportIcs(
+        courses: courses,
+        bells: ZutBellPresets.longhu,
+        semesterStart: DateTime(2026, 9, 7),
+        calendarName: 'ZUT Test',
+      );
+      expect(ics, contains('BEGIN:VCALENDAR'));
+      expect(ics, contains('SUMMARY:高等数学'));
+      expect(ics, contains('DTSTART;TZID=Asia/Shanghai:20260907T083000'));
+    });
+  });
+
+  group('ZutAcademicCalendar', () {
+    test('calculates official 2026-2027 semester weeks accurately', () {
+      final start = DateTime(2026, 9, 7);
+      expect(ZutAcademicCalendar.weekNumberFor(start, DateTime(2026, 9, 7)), 1);
+      expect(ZutAcademicCalendar.weekNumberFor(start, DateTime(2026, 9, 14)), 2);
+      expect(
+        ZutAcademicCalendar.dateForWeekDay(start, 2, 3),
+        DateTime(2026, 9, 16),
+      );
+    });
+  });
+
+  group('ElectricityProfile & ZutElectricityService', () {
+    test('computes daily usage ignoring recharge jumps', () {
+      final base = DateTime(2026, 12, 10, 12);
+      final profile = ElectricityProfile(
+        readings: [
+          ElectricityReading(kwh: 50, recordedAt: base),
+          ElectricityReading(
+            kwh: 40,
+            recordedAt: base.add(const Duration(days: 2)),
+          ),
+          ElectricityReading(
+            kwh: 90,
+            recordedAt: base.add(const Duration(days: 3)),
+            isRecharge: true,
+          ),
+          ElectricityReading(
+            kwh: 80,
+            recordedAt: base.add(const Duration(days: 5)),
+          ),
+        ],
+      );
+      final avg = profile.averageDailyUsage(
+        days: 10,
+        now: base.add(const Duration(days: 5)),
+      );
+      expect(avg, isNotNull);
+      expect(avg!, closeTo(5.0, 0.05));
+    });
+
+    test('extracts kWh from JSON and HTML formats', () {
+      expect(
+        ZutElectricityService.extractKwhFromResponse(
+          '{"code":0,"data":{"surplus":"36.8"}}',
+        ),
+        36.8,
+      );
+      expect(
+        ZutElectricityService.extractKwhFromResponse(
+          '<div left-degree="24.5"></div>',
+        ),
+        24.5,
+      );
+    });
+  });
+
+  group('FriendShareCodec', () {
+    test('encodes with privacy options and finds common free slots', () {
+      const myCourses = [
+        Course(
+          id: '1',
+          name: '编译原理',
+          teacher: '赵老师',
+          room: '3号组团 401',
+          dayOfWeek: 1,
+          startSection: 1,
+          endSection: 2,
+          weeks: [1, 2],
+        ),
+      ];
+      final code = FriendShareCodec.encode(
+        nickname: '小王',
+        courses: myCourses,
+        hideCourseName: true,
+        hideRoom: true,
+      );
+      final decoded = FriendShareCodec.decode(code);
+      expect(decoded.nickname, '小王');
+      expect(decoded.courses.first.name, '有课');
+      expect(decoded.courses.first.room, '');
+
+      final free = FriendShareCodec.findCommonFreeSlots(
+        allSchedules: [myCourses, decoded.courses],
+        week: 1,
+      );
+      expect(
+        free.any((s) => s.dayOfWeek == 1 && s.startSection == 1),
+        isFalse,
+      );
+      expect(
+        free.any((s) => s.dayOfWeek == 1 && s.startSection == 3),
+        isTrue,
+      );
+    });
+  });
+}

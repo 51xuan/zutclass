@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">中工课表</string>
+    <string name="widget_today_title">中工 · 今日课表 (4×2)</string>
+    <string name="widget_next_title">中工 · 下节课倒计时 (2×2)</string>
+    <string name="widget_electricity_title">中工 · 宿舍电量 (2×2)</string>
+    <string name="widget_combined_title">中工 · 课表电量二合一 (4×2)</string>
+    <string name="widget_cat_title">中工 · 龙湖小橘猫 (2×2)</string>
+</resources>
