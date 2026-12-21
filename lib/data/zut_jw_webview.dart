@@ -12,9 +12,12 @@ enum ZutPortalMode { schedule, idleClassrooms }
 enum _ZutChannel { portal, webvpn, emapHome }
 
 /// Interactive WebView for official Zhongyuan University of Technology portals.
-/// Uses a `JavaScriptChannel` (`ZutBridge`) so async `fetch()` calls resolve
-/// cleanly on Android WebView (where `evaluateJavascript` cannot await Promises),
-/// paired with a rendered-DOM fallback extractor for Wisedu `wdkb` cards.
+///
+/// Uses a 3-layer extraction strategy:
+/// 1. Passive XHR/fetch capture of Wisedu timetable JSON responses.
+/// 2. Active Wisedu `wdkb` API queries via `JavaScriptChannel` (`ZutBridge`).
+/// 3. Synchronous rendered-DOM card parser (climbing from each time badge to
+///    its enclosing single-course card container), verified on real ZUT cards.
 class ZutJwWebViewScreen extends StatefulWidget {
   const ZutJwWebViewScreen({
     super.key,
@@ -28,6 +31,8 @@ class ZutJwWebViewScreen extends StatefulWidget {
 }
 
 class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
+  static const _buildTag = 'v1.0.5';
+
   late final WebViewController _controller;
   _ZutChannel _channel = _ZutChannel.portal;
   String _currentUrl = '';
@@ -62,25 +67,213 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
     return _currentUrl.toLowerCase().contains('zut.edu.cn');
   }
 
-  static const _sameTabShimJs = r'''
+  static const _pageHooksJs = r'''
 (function() {
-  if (window.__zutSameTabInstalled) return;
-  window.__zutSameTabInstalled = true;
-  window.open = function(url) {
-    if (url && typeof url === 'string') {
-      window.location.href = url;
+  if (!window.__zutSameTabInstalled) {
+    window.__zutSameTabInstalled = true;
+    window.open = function(url) {
+      if (url && typeof url === 'string') window.location.href = url;
+      return window;
+    };
+    document.addEventListener('click', function(e) {
+      var el = e.target;
+      while (el && el.tagName !== 'A') el = el.parentElement;
+      if (el && el.href && el.target === '_blank') {
+        e.preventDefault();
+        window.location.href = el.href;
+      }
+    }, true);
+  }
+
+  if (!window.__zutNetHookInstalled) {
+    window.__zutNetHookInstalled = true;
+    window.__zutCapturedRows = [];
+    window.__zutCapturedKeys = {};
+
+    function collectFromJson(parsed) {
+      if (!parsed || typeof parsed !== 'object') return;
+      var d = parsed.datas || parsed;
+      if (!d || typeof d !== 'object') return;
+      var keys = Object.keys(d);
+      for (var i = 0; i < keys.length; i++) {
+        var bucket = d[keys[i]];
+        var rows = Array.isArray(bucket) ? bucket : (bucket && Array.isArray(bucket.rows) ? bucket.rows : null);
+        if (!rows) continue;
+        for (var j = 0; j < rows.length; j++) {
+          var r = rows[j];
+          if (!r || typeof r !== 'object') continue;
+          if (!(r.KCM || r.KCMC || r.SYXMMC) || !(r.SKXQ || r.XQ || r.KSJC || r.KSJCDM)) continue;
+          var key = [
+            r.KCM || r.KCMC || r.SYXMMC || '',
+            r.SKXQ || r.XQ || '',
+            r.KSJC || r.KSJCDM || '',
+            r.JSJC || r.JSJCDM || '',
+            r.ZCMC || r.SKZC || '',
+            r.JASMC || r.SKDD || r.JXDD || ''
+          ].join('|');
+          if (!window.__zutCapturedKeys[key]) {
+            window.__zutCapturedKeys[key] = true;
+            window.__zutCapturedRows.push(r);
+          }
+        }
+      }
     }
-    return window;
-  };
-  document.addEventListener('click', function(e) {
-    var el = e.target;
-    while (el && el.tagName !== 'A') el = el.parentElement;
-    if (el && el.href && el.target === '_blank') {
-      e.preventDefault();
-      window.location.href = el.href;
+
+    var origOpen = XMLHttpRequest.prototype.open;
+    var origSend = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.open = function(method, url) {
+      this.__zutUrl = String(url || '');
+      return origOpen.apply(this, arguments);
+    };
+    XMLHttpRequest.prototype.send = function() {
+      this.addEventListener('load', function() {
+        try {
+          if (this.responseText && this.responseText.indexOf('"rows"') >= 0) {
+            collectFromJson(JSON.parse(this.responseText));
+          }
+        } catch (_) {}
+      });
+      return origSend.apply(this, arguments);
+    };
+
+    if (window.fetch) {
+      var origFetch = window.fetch;
+      window.fetch = function() {
+        return origFetch.apply(this, arguments).then(function(res) {
+          try {
+            res.clone().text().then(function(txt) {
+              if (txt && txt.indexOf('"rows"') >= 0) {
+                try { collectFromJson(JSON.parse(txt)); } catch (_) {}
+              }
+            }).catch(function(){});
+          } catch (_) {}
+          return res;
+        });
+      };
     }
-  }, true);
+  }
 })();
+''';
+
+  /// Synchronous DOM extractor that climbs from every time-badge leaf up to
+  /// its single enclosing course card container. Runs reliably even without
+  /// async Promises or XHR.
+  static const _syncDomExtractJs = r'''
+(function() {
+  try {
+    var mapDay = {'1':1,'2':2,'3':3,'4':4,'5':5,'6':6,'7':7,'一':1,'二':2,'三':3,'四':4,'五':5,'六':6,'日':7,'天':7};
+    var timeRe = /((?:\d+(?:-\d+)?周(?:\([单双]\))?[,，]?)+)[,，]\s*星期([1-7一二三四五六日天])[,，]\s*(\d+)\s*[-~]\s*(\d+)\s*节(?:[,，]\s*([^\n]+))?/;
+    var timeReG = /((?:\d+(?:-\d+)?周(?:\([单双]\))?[,，]?)+)[,，]\s*星期([1-7一二三四五六日天])[,，]\s*(\d+)\s*[-~]\s*(\d+)\s*节/g;
+
+    var docs = [document];
+    try {
+      var frames = document.querySelectorAll('iframe');
+      for (var fi = 0; fi < frames.length; fi++) {
+        if (frames[fi].contentDocument) docs.push(frames[fi].contentDocument);
+      }
+    } catch (_) {}
+
+    // 1. Check passively captured Wisedu XHR rows first
+    if (window.__zutCapturedRows && window.__zutCapturedRows.length > 0) {
+      return JSON.stringify({
+        ok: true,
+        source: 'capture',
+        host: window.location.host,
+        payload: window.__zutCapturedRows
+      });
+    }
+
+    // 2. Climb from each time-badge leaf element up to its single-card container
+    var out = [];
+    var seen = {};
+    for (var di = 0; di < docs.length; di++) {
+      var doc = docs[di];
+      var all = doc.querySelectorAll('div, span, p, td, li');
+      for (var i = 0; i < all.length; i++) {
+        var el = all[i];
+        var txt = (el.innerText || '').trim();
+        if (!txt || txt.length > 260 || txt.indexOf('星期') < 0 || txt.indexOf('节') < 0) continue;
+        if (!timeRe.test(txt)) continue;
+
+        // Ensure `el` is a leaf time-line element (no child itself matches timeRe)
+        var hasMatchingChild = false;
+        for (var ci = 0; ci < el.children.length; ci++) {
+          var ct = (el.children[ci].innerText || '').trim();
+          if (ct && timeRe.test(ct)) { hasMatchingChild = true; break; }
+        }
+        if (hasMatchingChild) continue;
+
+        // Climb up to enclosing single-course card (still containing exactly 1 time match)
+        var card = el;
+        for (var step = 0; step < 4; step++) {
+          var parent = card.parentElement;
+          if (!parent) break;
+          var tag = parent.tagName;
+          if (tag === 'TABLE' || tag === 'TBODY' || tag === 'TR' || tag === 'BODY' || tag === 'HTML') break;
+          var pt = (parent.innerText || '').trim();
+          if (!pt || pt.length > 420) break;
+          var matches = pt.match(timeReG);
+          if (!matches || matches.length !== 1) break;
+          card = parent;
+        }
+
+        var cardText = (card.innerText || '').trim();
+        var m = timeRe.exec(cardText);
+        if (!m) continue;
+
+        var lines = cardText.split(/\n+/).map(function(s){ return s.trim(); }).filter(Boolean);
+        var timeIdx = -1;
+        for (var li = 0; li < lines.length; li++) {
+          if (timeRe.test(lines[li])) { timeIdx = li; break; }
+        }
+        var before = timeIdx > 0 ? lines.slice(0, timeIdx) : [];
+        var after = timeIdx >= 0 ? lines.slice(timeIdx + 1) : [];
+
+        var nameParts = before.slice();
+        var teacher = '';
+        if (nameParts.length >= 2) {
+          teacher = nameParts.pop();
+        }
+        var name = nameParts.join(' ')
+          .replace(/^实\s*/, '')
+          .replace(/^[A-Z]{1,4}\d{5,}\s+/, '')
+          .trim();
+        if (!name) name = '未命名课程';
+
+        var room = (m[5] || '').trim();
+        if (!room && after.length > 0) room = after.join(' ').trim();
+
+        var day = mapDay[m[2]] || 1;
+        var start = parseInt(m[3], 10);
+        var end = parseInt(m[4], 10);
+        var weeksText = m[1];
+        var key = [name, day, start, end, weeksText, room].join('|');
+        if (seen[key]) continue;
+        seen[key] = true;
+
+        out.push({
+          KCM: name,
+          SKJS: teacher,
+          JASMC: room,
+          SKXQ: day,
+          KSJC: start,
+          JSJC: end,
+          ZCMC: weeksText
+        });
+      }
+    }
+
+    return JSON.stringify({
+      ok: out.length > 0,
+      source: 'dom',
+      host: window.location.host,
+      path: window.location.pathname,
+      payload: out
+    });
+  } catch (e) {
+    return JSON.stringify({ok: false, error: 'DOM解析异常: ' + String(e)});
+  }
+})()
 ''';
 
   @override
@@ -112,11 +305,12 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
                 _pageHasError = false;
               });
             }
+            _controller.runJavaScript(_pageHooksJs).catchError((_) {});
           },
           onPageFinished: (url) async {
             if (!mounted) return;
             try {
-              await _controller.runJavaScript(_sameTabShimJs);
+              await _controller.runJavaScript(_pageHooksJs);
             } catch (_) {}
 
             var hasError = false;
@@ -142,7 +336,7 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
                 _statusNote = '登录大厅后，搜索或点击「空闲教室」即可查看实时空教室';
               } else {
                 _statusNote =
-                    '已登录！请在页面内点开「我的课表」（或直接点下方按钮尝试自动定位提取）';
+                    '已登录！请在页面内点开「我的课表」（看到课表后再点底部提取）';
               }
             });
           },
@@ -166,238 +360,167 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
     _ZutChannel.emapHome => '教务大厅',
   };
 
+  Map<String, dynamic>? _decodeJsResult(Object raw) {
+    try {
+      var text = raw.toString().trim();
+      if (text.startsWith('"') && text.endsWith('"')) {
+        text = jsonDecode(text) as String;
+      }
+      final decoded = jsonDecode(text);
+      if (decoded is Map) return Map<String, dynamic>.from(decoded);
+    } catch (_) {}
+    return null;
+  }
+
   Future<void> _extractSchedule() async {
     if (_extracting) return;
     setState(() {
       _extracting = true;
-      _statusNote = '正在读取当前学期课表数据...';
+      _statusNote = '正在读取课表（接口 + 页面直采）...';
     });
 
-    final completer = Completer<String>();
-    _pendingExtract = completer;
+    try {
+      // Layer 1 & 2: Try async Wisedu API via ZutBridge first (6s timeout)
+      Map<String, dynamic>? winner;
+      final completer = Completer<String>();
+      _pendingExtract = completer;
 
-    const js = r'''
+      const apiJs = r'''
 (async function() {
   function send(obj) {
-    try {
-      ZutBridge.postMessage(JSON.stringify(obj));
-    } catch (e) {}
+    try { ZutBridge.postMessage(JSON.stringify(obj)); } catch (_) {}
   }
-
-  function parseDayNum(ch) {
-    const map = {'1':1,'2':2,'3':3,'4':4,'5':5,'6':6,'7':7,'一':1,'二':2,'三':3,'四':4,'五':5,'六':6,'日':7,'天':7};
-    return map[ch] || 1;
-  }
-
-  function extractFromDom() {
-    const out = [];
-    const seen = new Set();
-    const docs = [document];
-    try {
-      for (const f of document.querySelectorAll('iframe')) {
-        if (f.contentDocument) docs.push(f.contentDocument);
-      }
-    } catch (_) {}
-
-    const timeRe = /((?:\d+(?:-\d+)?周(?:\([单双]\))?[,，]?)+)[,，]\s*星期([1-7一二三四五六日天])[,，]\s*(\d+)\s*[-~]\s*(\d+)\s*节(?:[,，]\s*([^\n]+))?/;
-
-    for (const doc of docs) {
-      // Look for smallest card containers that include a schedule time pattern.
-      const candidates = doc.querySelectorAll('div, td, li');
-      for (const el of candidates) {
-        const text = (el.innerText || '').trim();
-        if (!text || text.length > 350 || !text.includes('星期') || !text.includes('节')) continue;
-        // Skip outer containers that wrap multiple cards
-        let childMatch = false;
-        for (const ch of el.children) {
-          const ct = (ch.innerText || '').trim();
-          if (ct && timeRe.test(ct)) {
-            childMatch = true;
-            break;
-          }
-        }
-        if (childMatch) continue;
-
-        const m = timeRe.exec(text);
-        if (!m) continue;
-
-        const lines = text.split(/\n+/).map(s => s.trim()).filter(Boolean);
-        const timeLineIdx = lines.findIndex(l => timeRe.test(l));
-        const before = timeLineIdx > 0 ? lines.slice(0, timeLineIdx) : [];
-        const after = timeLineIdx >= 0 ? lines.slice(timeLineIdx + 1) : [];
-
-        let name = before.length > 0 ? before[0] : '未命名课程';
-        name = name.replace(/^实\s*/, '').replace(/^[A-Z]{1,4}\d{5,}\s+/, '').trim();
-        let teacher = '';
-        if (before.length >= 2) {
-          teacher = before[before.length - 1];
-          if (before.length >= 3) {
-            name = before.slice(0, before.length - 1).join(' ').replace(/^实\s*/, '').trim();
-          }
-        }
-        let room = (m[5] || '').trim();
-        if (!room && after.length > 0) {
-          room = after.join(' ').trim();
-        }
-
-        const weeksText = m[1];
-        const day = parseDayNum(m[2]);
-        const start = parseInt(m[3], 10);
-        const end = parseInt(m[4], 10);
-        const key = [name, day, start, end, weeksText, room].join('|');
-        if (seen.has(key)) continue;
-        seen.add(key);
-
-        out.push({
-          KCM: name,
-          SKJS: teacher,
-          JASMC: room,
-          SKXQ: day,
-          KSJC: start,
-          JSJC: end,
-          ZCMC: weeksText
-        });
-      }
-    }
-    return out;
-  }
-
   try {
     const href = window.location.href;
-    const marker = '/jwapp/sys/wdkb/';
-    let base = '';
-    const idx = href.indexOf(marker);
-    if (idx >= 0) {
-      base = href.substring(0, idx + marker.length);
-    } else {
-      base = '/jwapp/sys/wdkb/';
-    }
-
-    const commonHeaders = {
+    const match = href.match(/^(https?:\/\/[^#?]+?\/sys\/wdkb\/)/i);
+    const base = match ? match[1] : '/jwapp/sys/wdkb/';
+    const headers = {
       'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
       'X-Requested-With': 'XMLHttpRequest'
     };
 
     let xnxqdm = '';
     try {
-      const termRes = await fetch(base + 'modules/jshkcb/dqxnxq.do', {
-        method: 'POST',
-        credentials: 'include',
-        headers: commonHeaders
+      const tRes = await fetch(base + 'modules/jshkcb/dqxnxq.do', {
+        method: 'POST', credentials: 'include', headers
       });
-      if (termRes.ok) {
-        const termJson = await termRes.json();
-        const rows = (termJson && termJson.datas && termJson.datas.dqxnxq && termJson.datas.dqxnxq.rows) || [];
+      if (tRes.ok) {
+        const tj = await tRes.json();
+        const rows = (tj && tj.datas && tj.datas.dqxnxq && tj.datas.dqxnxq.rows) || [];
         if (rows.length > 0) xnxqdm = rows[0].DM || rows[0].XNXQDM || '';
       }
     } catch (_) {}
-
-    // Also try reading selected semester code directly from page dropdown if present
     if (!xnxqdm) {
-      try {
-        const m = document.body.innerHTML.match(/20\d{2}-20\d{2}-[12]/);
-        if (m) xnxqdm = m[0];
-      } catch (_) {}
+      const m = (document.body.innerHTML || '').match(/20\d{2}-20\d{2}-[12]/);
+      if (m) xnxqdm = m[0];
     }
 
     const body = xnxqdm ? ('XNXQDM=' + encodeURIComponent(xnxqdm)) : '';
-    const mergedRows = [];
-    const seenKeys = new Set();
-    const endpoints = [
+    const merged = [];
+    const seen = new Set();
+    const statuses = [];
+    for (const ep of [
       'modules/xskcb/xskcb.do',
       'modules/xskcb/cxxszhxqkb.do',
       'modules/xskcb/xsjxkcb.do',
       'modules/xskcb/xskcsj.do'
-    ];
-    for (const ep of endpoints) {
+    ]) {
       try {
-        const kbRes = await fetch(base + ep, {
-          method: 'POST',
-          credentials: 'include',
-          headers: commonHeaders,
-          body
+        const r = await fetch(base + ep, {
+          method: 'POST', credentials: 'include', headers, body
         });
-        if (!kbRes.ok) continue;
-        const parsed = await kbRes.json();
-        const d = parsed && parsed.datas;
-        if (!d || typeof d !== 'object') continue;
+        statuses.push(ep.split('/').pop() + ':' + r.status);
+        if (!r.ok) continue;
+        const j = await r.json();
+        const d = j && j.datas;
+        if (!d) continue;
         for (const k of Object.keys(d)) {
           const rows = d[k] && d[k].rows;
           if (!Array.isArray(rows)) continue;
-          for (const r of rows) {
-            if (!r || typeof r !== 'object') continue;
+          for (const row of rows) {
+            if (!row || typeof row !== 'object') continue;
             const key = [
-              r.KCM || r.KCMC || r.SYXMMC || '',
-              r.SKXQ || r.XQ || '',
-              r.KSJC || r.KSJCDM || '',
-              r.JSJC || r.JSJCDM || '',
-              r.ZCMC || r.SKZC || '',
-              r.JASMC || r.SKDD || r.JXDD || ''
+              row.KCM || row.KCMC || row.SYXMMC || '',
+              row.SKXQ || row.XQ || '',
+              row.KSJC || row.KSJCDM || '',
+              row.JSJC || row.JSJCDM || '',
+              row.ZCMC || row.SKZC || '',
+              row.JASMC || row.SKDD || row.JXDD || ''
             ].join('|');
-            if (!seenKeys.has(key)) {
-              seenKeys.add(key);
-              mergedRows.push(r);
+            if (!seen.has(key)) {
+              seen.add(key);
+              merged.push(row);
             }
           }
         }
       } catch (_) {}
     }
-
-    if (mergedRows.length > 0) {
-      send({ok: true, source: 'api', xnxqdm: xnxqdm, payload: mergedRows});
-      return;
-    }
-
-    // Fallback: parse the already-rendered Wisedu timetable cards from DOM
-    const domRows = extractFromDom();
-    if (domRows.length > 0) {
-      send({ok: true, source: 'dom', xnxqdm: xnxqdm, payload: domRows});
-      return;
-    }
-
-    send({
-      ok: false,
-      error: '未在当前页面(' + window.location.host + ')提取到课表，请确认已展开显示完整课表后再点提取。'
-    });
+    send({ok: merged.length > 0, source: 'api', host: window.location.host, statuses: statuses.join(','), payload: merged});
   } catch (e) {
-    send({ok: false, error: '脚本异常: ' + String(e)});
+    send({ok: false, source: 'api', error: String(e)});
   }
 })();
 ''';
 
-    try {
-      await _controller.runJavaScript(js);
-      final raw = await completer.future.timeout(
-        const Duration(seconds: 15),
-        onTimeout: () => jsonEncode({'ok': false, 'error': '提取超时，请重试'}),
+      await _controller.runJavaScript(apiJs);
+      final apiRaw = await completer.future.timeout(
+        const Duration(seconds: 6),
+        onTimeout: () => '',
       );
-      final wrapper = jsonDecode(raw) as Map<String, dynamic>;
-      if (wrapper['ok'] != true) {
-        if (mounted) {
-          setState(() => _statusNote = '${wrapper['error'] ?? '提取失败'}');
+      if (apiRaw.isNotEmpty) {
+        final decoded = _decodeJsResult(apiRaw);
+        if (decoded != null && decoded['ok'] == true) {
+          winner = decoded;
         }
-        return;
       }
-      final courses = ZutJwParser.parseWiseduJson(
-        jsonEncode(wrapper['payload']),
-      );
-      if (courses.isEmpty) {
+
+      // Layer 3: Always fall back to synchronous captured-XHR + DOM card parser
+      Map<String, dynamic>? domResult;
+      if (winner == null) {
+        final syncRaw = await _controller.runJavaScriptReturningResult(
+          _syncDomExtractJs,
+        );
+        domResult = _decodeJsResult(syncRaw);
+        if (domResult != null && domResult['ok'] == true) {
+          winner = domResult;
+        }
+      }
+
+      if (winner == null) {
+        final host = domResult?['host'] ?? Uri.tryParse(_currentUrl)?.host ?? '';
+        final path = domResult?['path'] ?? Uri.tryParse(_currentUrl)?.path ?? '';
         if (mounted) {
           setState(() {
-            _statusNote = '未解析出有效课程，请确认页面已显示课表后重试';
+            _statusNote =
+                '未提取到课表（$_buildTag · $host$path）。请确认页面已显示出课程卡片后再点提取。';
           });
         }
         return;
       }
+
+      final courses = ZutJwParser.parseWiseduJson(
+        jsonEncode(winner['payload']),
+      );
+      if (courses.isEmpty) {
+        if (mounted) {
+          setState(() => _statusNote = '提取到的课程列表为空，请切换学期视图后重试');
+        }
+        return;
+      }
+
       if (!mounted) return;
-      final sourceTag = wrapper['source'] == 'dom' ? '页面解析' : '教务接口';
+      final sourceTag = switch (winner['source']) {
+        'api' => '教务接口',
+        'capture' => '会话捕获',
+        _ => '页面直采',
+      };
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
           title: Text('已提取 ${courses.length} 条课程（$sourceTag）'),
           content: SizedBox(
             width: double.maxFinite,
-            height: 260,
+            height: 280,
             child: ListView.separated(
               itemCount: courses.length,
               separatorBuilder: (_, _) => const Divider(height: 1),
@@ -431,7 +554,7 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _statusNote = '提取失败：$e');
+        setState(() => _statusNote = '提取异常（$_buildTag）：$e');
       }
     } finally {
       _pendingExtract = null;
@@ -445,7 +568,9 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
-        title: Text(isSchedule ? '中工教务导入课表' : '中工官方空闲教室'),
+        title: Text(
+          isSchedule ? '中工教务导入 $_buildTag' : '中工官方空闲教室 $_buildTag',
+        ),
         actions: [
           IconButton(
             tooltip: '网页后退',
