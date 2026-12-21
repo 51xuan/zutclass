@@ -92,7 +92,7 @@ class _StudyScreenState extends State<StudyScreen> {
     final pendingCount = controller.tasks.where((t) => !t.completed).length;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 114),
       children: [
         Row(
           children: [
@@ -195,7 +195,7 @@ class _StudyScreenState extends State<StudyScreen> {
     ]..sort((a, b) => a.date.compareTo(b.date));
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 114),
       children: [
         Card(
           child: Padding(
@@ -303,7 +303,7 @@ class _StudyScreenState extends State<StudyScreen> {
     );
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 114),
       children: [
         Card(
           child: Padding(

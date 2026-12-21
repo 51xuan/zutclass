@@ -1,5 +1,5 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/models/course.dart';
@@ -8,6 +8,21 @@ import '../../core/state/app_controller.dart';
 import '../../data/zut_jw_parser.dart';
 import '../../data/zut_jw_webview.dart';
 import '../../theme/app_theme.dart';
+import 'schedule_poster_sheet.dart';
+
+class _SlotGroup {
+  const _SlotGroup({
+    required this.primary,
+    required this.all,
+    required this.isCurrentWeek,
+  });
+
+  final Course primary;
+  final List<Course> all;
+  final bool isCurrentWeek;
+
+  int get extraCount => all.length - 1;
+}
 
 class WeekScheduleScreen extends StatefulWidget {
   const WeekScheduleScreen({super.key});
@@ -17,42 +32,95 @@ class WeekScheduleScreen extends StatefulWidget {
 }
 
 class _WeekScheduleScreenState extends State<WeekScheduleScreen> {
-  int? _selectedWeek;
-  static const double _rowHeight = 64;
+  static const int _maxWeeks = 20;
+  late PageController _pageController;
+  int _selectedWeek = 1;
+  bool _initialized = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_initialized) {
+      final initial = context.read<AppController>().currentWeek.clamp(
+        1,
+        _maxWeeks,
+      );
+      _selectedWeek = initial;
+      _pageController = PageController(initialPage: initial - 1);
+      _initialized = true;
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_initialized) _pageController.dispose();
+    super.dispose();
+  }
+
+  void _jumpToWeek(int week) {
+    final target = week.clamp(1, _maxWeeks);
+    setState(() => _selectedWeek = target);
+    if (_pageController.hasClients) {
+      _pageController.animateToPage(
+        target - 1,
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final controller = context.watch<AppController>();
-    final currentWeek = controller.currentWeek;
-    final week = (_selectedWeek ?? currentWeek).clamp(1, 24);
-    final now = DateTime.now();
+    final currentWeek = controller.currentWeek.clamp(1, _maxWeeks);
     final scheme = Theme.of(context).colorScheme;
-    final brightness = Theme.of(context).brightness;
-
-    final weekCourses = controller.courses
-        .where((c) => c.occursInWeek(week))
-        .toList();
 
     return Scaffold(
       backgroundColor: Colors.transparent,
       appBar: AppBar(
+        titleSpacing: 16,
         title: GestureDetector(
-          onTap: () => _pickWeek(context, week, currentWeek),
+          onTap: () => _pickWeek(context, _selectedWeek, currentWeek),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                '第 $week 周',
-                style: const TextStyle(fontWeight: FontWeight.w800),
+                '第 $_selectedWeek 周',
+                style: const TextStyle(
+                  fontSize: 21,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: -0.4,
+                ),
               ),
-              const Icon(Icons.keyboard_arrow_down_rounded),
-              if (week != currentWeek)
+              const SizedBox(width: 2),
+              Icon(
+                Icons.keyboard_arrow_down_rounded,
+                size: 20,
+                color: scheme.onSurfaceVariant,
+              ),
+              if (_selectedWeek != currentWeek)
                 Padding(
-                  padding: const EdgeInsets.only(left: 4),
-                  child: ActionChip(
-                    label: const Text('本周', style: TextStyle(fontSize: 11)),
-                    visualDensity: VisualDensity.compact,
-                    onPressed: () => setState(() => _selectedWeek = currentWeek),
+                  padding: const EdgeInsets.only(left: 6),
+                  child: GestureDetector(
+                    onTap: () => _jumpToWeek(currentWeek),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: scheme.primary.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Text(
+                        '回本周',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: scheme.primary,
+                        ),
+                      ),
+                    ),
                   ),
                 ),
             ],
@@ -60,19 +128,29 @@ class _WeekScheduleScreenState extends State<WeekScheduleScreen> {
         ),
         actions: [
           IconButton(
-            tooltip: '中工教务一键导入',
+            tooltip: '中工教务导入',
             icon: const Icon(Icons.school_outlined),
             onPressed: () => _openJwImport(context, controller),
           ),
+          IconButton(
+            tooltip: '外观与网格微调',
+            icon: const Icon(Icons.palette_outlined),
+            onPressed: () => _openAppearanceSheet(context, controller),
+          ),
+          IconButton(
+            tooltip: '生成周课表 / 锁屏壁纸图',
+            icon: const Icon(Icons.wallpaper_outlined),
+            onPressed: () => _openPosterSheet(context, controller),
+          ),
           PopupMenuButton<String>(
-            tooltip: '更多导入/导出',
+            tooltip: '更多操作',
             onSelected: (value) {
-              if (value == 'paste') {
+              if (value == 'add') {
+                _openCourseEditor(context, controller);
+              } else if (value == 'paste') {
                 _openPasteImportDialog(context, controller);
               } else if (value == 'ics') {
                 _exportIcsDialog(context, controller);
-              } else if (value == 'add') {
-                _openCourseEditor(context, controller);
               }
             },
             itemBuilder: (_) => const [
@@ -86,176 +164,187 @@ class _WeekScheduleScreenState extends State<WeekScheduleScreen> {
           ),
         ],
       ),
-      body: Column(
-        children: [
-          // Weekday header strip
-          Padding(
-            padding: const EdgeInsets.fromLTRB(44, 2, 8, 6),
-            child: Row(
-              children: [
-                for (var day = 1; day <= 7; day++)
-                  Expanded(
-                    child: _DayHeaderCell(
-                      dayOfWeek: day,
-                      date: ZutAcademicCalendar.dateForWeekDay(
-                        controller.semesterStart,
-                        week,
-                        day,
+      body: PageView.builder(
+        controller: _pageController,
+        itemCount: _maxWeeks,
+        onPageChanged: (index) => setState(() => _selectedWeek = index + 1),
+        itemBuilder: (context, index) {
+          final week = index + 1;
+          return _WeekGridPage(
+            week: week,
+            currentWeek: currentWeek,
+            controller: controller,
+            onTapGroup: (group) => _handleGroupTap(context, controller, group),
+            onTapEmptyCell: (day, section) => _openCourseEditor(
+              context,
+              controller,
+              presetDay: day,
+              presetSection: section,
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _handleGroupTap(
+    BuildContext context,
+    AppController controller,
+    _SlotGroup group,
+  ) async {
+    if (group.all.length == 1) {
+      await _showCourseSheet(context, controller, group.primary);
+      return;
+    }
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '该时段共有 ${group.all.length} 门课程',
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 12),
+              for (final c in group.all)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: CircleAvatar(
+                    radius: 16,
+                    backgroundColor: ZutAppTheme.courseBar(c.colorIndex),
+                    child: Text(
+                      c.occursInWeek(_selectedWeek) ? '本' : '非',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
                       ),
-                      isToday: week == currentWeek && now.weekday == day,
                     ),
                   ),
+                  title: Text(
+                    c.name,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text(
+                    '${c.weeksLabel} · ${c.startSection}-${c.endSection}节${c.room.isEmpty ? "" : " · ${c.room}"}',
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _showCourseSheet(context, controller, c);
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openPosterSheet(
+    BuildContext context,
+    AppController controller,
+  ) async {
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => SchedulePosterScreen(
+          week: _selectedWeek,
+          controller: controller,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openAppearanceSheet(
+    BuildContext context,
+    AppController controller,
+  ) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (ctx) => Consumer<AppController>(
+        builder: (ctx, ctrl, _) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  '课表外观微调（实时生效）',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 12),
+                _SliderRow(
+                  label: '格子高度',
+                  valueText: '${ctrl.gridRowHeight.round()}',
+                  value: ctrl.gridRowHeight,
+                  min: 52,
+                  max: 86,
+                  onChanged: (v) => ctrl.updateAppearance(gridRowHeight: v),
+                ),
+                _SliderRow(
+                  label: '卡片圆角',
+                  valueText: '${ctrl.gridCardRadius.round()}',
+                  value: ctrl.gridCardRadius,
+                  min: 6,
+                  max: 20,
+                  onChanged: (v) => ctrl.updateAppearance(gridCardRadius: v),
+                ),
+                _SliderRow(
+                  label: '卡片不透明度',
+                  valueText: '${(ctrl.gridCardOpacity * 100).round()}%',
+                  value: ctrl.gridCardOpacity,
+                  min: 0.60,
+                  max: 1.0,
+                  onChanged: (v) => ctrl.updateAppearance(gridCardOpacity: v),
+                ),
+                if (ctrl.wallpaperPath != null)
+                  _SliderRow(
+                    label: '壁纸高斯模糊',
+                    valueText: ctrl.wallpaperBlur.toStringAsFixed(0),
+                    value: ctrl.wallpaperBlur,
+                    min: 0,
+                    max: 20,
+                    onChanged: (v) => ctrl.updateAppearance(wallpaperBlur: v),
+                  ),
+                const Divider(height: 18),
+                SwitchListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('显示非本周课程（灰显提醒实验/单双周课）'),
+                  value: ctrl.showNonCurrentWeek,
+                  onChanged: (v) =>
+                      ctrl.updateAppearance(showNonCurrentWeek: v),
+                ),
+                SwitchListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('显示周六与周日'),
+                  value: ctrl.showWeekend,
+                  onChanged: (v) => ctrl.updateAppearance(showWeekend: v),
+                ),
+                SwitchListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('磨砂玻璃通透效果'),
+                  value: ctrl.glassEffect,
+                  onChanged: (v) => ctrl.updateAppearance(glassEffect: v),
+                ),
               ],
             ),
           ),
-          Expanded(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.only(bottom: 92),
-              child: SizedBox(
-                height: _rowHeight * 10,
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Section time axis
-                    SizedBox(
-                      width: 44,
-                      child: Column(
-                        children: [
-                          for (var s = 1; s <= 10; s++)
-                            SizedBox(
-                              height: _rowHeight,
-                              child: Center(
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Text(
-                                      '$s',
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: 12,
-                                      ),
-                                    ),
-                                    Text(
-                                      controller.bells
-                                          .firstWhere(
-                                            (b) => b.section == s,
-                                            orElse: () => controller.bells.first,
-                                          )
-                                          .startText,
-                                      style: TextStyle(
-                                        fontSize: 9.5,
-                                        color: scheme.onSurfaceVariant,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    // 7-day grid
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: LayoutBuilder(
-                          builder: (context, constraints) {
-                            final colW = constraints.maxWidth / 7;
-                            return Stack(
-                              children: [
-                                // Subtle grid lines
-                                for (var r = 0; r < 10; r++)
-                                  Positioned(
-                                    top: r * _rowHeight,
-                                    left: 0,
-                                    right: 0,
-                                    child: Divider(
-                                      height: 1,
-                                      color: scheme.outlineVariant.withValues(
-                                        alpha: 0.28,
-                                      ),
-                                    ),
-                                  ),
-                                for (final course in weekCourses)
-                                  Positioned(
-                                    left: (course.dayOfWeek - 1) * colW + 2,
-                                    top: (course.startSection - 1) * _rowHeight + 2,
-                                    width: colW - 4,
-                                    height: course.span * _rowHeight - 4,
-                                    child: GestureDetector(
-                                      onTap: () => _showCourseSheet(
-                                        context,
-                                        controller,
-                                        course,
-                                      ),
-                                      child: Container(
-                                        padding: const EdgeInsets.all(5),
-                                        decoration: BoxDecoration(
-                                          color: ZutAppTheme.courseFill(
-                                            course.colorIndex,
-                                            brightness,
-                                          ),
-                                          borderRadius: BorderRadius.circular(10),
-                                          border: Border.all(
-                                            color: ZutAppTheme.courseBar(
-                                              course.colorIndex,
-                                            ).withValues(alpha: 0.45),
-                                            width: 1,
-                                          ),
-                                        ),
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              course.name,
-                                              maxLines: 3,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                fontSize: 11,
-                                                fontWeight: FontWeight.w700,
-                                                height: 1.2,
-                                                decoration: course.cancelled
-                                                    ? TextDecoration.lineThrough
-                                                    : null,
-                                              ),
-                                            ),
-                                            if (course.room.isNotEmpty) ...[
-                                              const SizedBox(height: 3),
-                                              Text(
-                                                '@${course.room}',
-                                                maxLines: 2,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  fontSize: 9.5,
-                                                  color: scheme.onSurfaceVariant,
-                                                  height: 1.15,
-                                                ),
-                                              ),
-                                            ],
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            );
-                          },
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'add_course_fab',
-        onPressed: () => _openCourseEditor(context, controller),
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('加课'),
+        ),
       ),
     );
   }
@@ -287,32 +376,33 @@ class _WeekScheduleScreenState extends State<WeekScheduleScreen> {
   ) async {
     await showModalBottomSheet<void>(
       context: context,
+      showDragHandle: true,
       builder: (ctx) => SafeArea(
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                '选择周次（当前为第 $actualWeek 周）',
+                '选择周次（当前为第 $actualWeek 周，也可左右滑动切周）',
                 style: const TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
                 ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 14),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  for (var w = 1; w <= 20; w++)
+                  for (var w = 1; w <= _maxWeeks; w++)
                     ChoiceChip(
-                      label: Text('第$w周'),
+                      label: Text(w == actualWeek ? '第$w周·本' : '第$w周'),
                       selected: w == currentSelected,
                       onSelected: (_) {
-                        setState(() => _selectedWeek = w);
                         Navigator.pop(ctx);
+                        _jumpToWeek(w);
                       },
                     ),
                 ],
@@ -329,23 +419,40 @@ class _WeekScheduleScreenState extends State<WeekScheduleScreen> {
     AppController controller,
     Course course,
   ) async {
+    final swatch = ZutAppTheme.swatchOf(course.colorIndex);
     await showModalBottomSheet<void>(
       context: context,
+      showDragHandle: true,
       builder: (ctx) => SafeArea(
         child: Padding(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.fromLTRB(22, 4, 22, 22),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                course.name,
-                style: const TextStyle(
-                  fontSize: 19,
-                  fontWeight: FontWeight.w800,
-                ),
+              Row(
+                children: [
+                  Container(
+                    width: 6,
+                    height: 24,
+                    decoration: BoxDecoration(
+                      color: swatch.accent,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      course.name,
+                      style: const TextStyle(
+                        fontSize: 19,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 14),
               _DetailRow(
                 icon: Icons.access_time_rounded,
                 text:
@@ -413,6 +520,8 @@ class _WeekScheduleScreenState extends State<WeekScheduleScreen> {
     BuildContext context,
     AppController controller, {
     Course? editing,
+    int? presetDay,
+    int? presetSection,
   }) async {
     final nameCtrl = TextEditingController(text: editing?.name ?? '');
     final roomCtrl = TextEditingController(text: editing?.room ?? '');
@@ -421,10 +530,12 @@ class _WeekScheduleScreenState extends State<WeekScheduleScreen> {
       text: editing == null ? '1-16周' : editing.weeksLabel,
     );
     final noteCtrl = TextEditingController(text: editing?.note ?? '');
-    var day = editing?.dayOfWeek ?? 1;
-    var start = editing?.startSection ?? 1;
-    var end = editing?.endSection ?? 2;
-    var colorIndex = editing?.colorIndex ?? (controller.courses.length % 8);
+    var day = editing?.dayOfWeek ?? presetDay ?? 1;
+    var start = editing?.startSection ?? presetSection ?? 1;
+    var end = editing?.endSection ?? (start + 1).clamp(1, 10);
+    var colorIndex =
+        editing?.colorIndex ??
+        (controller.courses.length % ZutAppTheme.morandiSwatches.length);
 
     await showDialog<void>(
       context: context,
@@ -503,7 +614,7 @@ class _WeekScheduleScreenState extends State<WeekScheduleScreen> {
                 TextField(
                   controller: weeksCtrl,
                   decoration: const InputDecoration(
-                    labelText: '周次（如 1-16周 / 1-15单周 / 1-8,10-16周）',
+                    labelText: '周次（如 1-16周 / 1-15单周）',
                   ),
                 ),
                 const SizedBox(height: 10),
@@ -514,8 +625,9 @@ class _WeekScheduleScreenState extends State<WeekScheduleScreen> {
                 const SizedBox(height: 12),
                 Wrap(
                   spacing: 8,
+                  runSpacing: 8,
                   children: [
-                    for (var i = 0; i < 8; i++)
+                    for (var i = 0; i < ZutAppTheme.morandiSwatches.length; i++)
                       GestureDetector(
                         onTap: () => setLocal(() => colorIndex = i),
                         child: CircleAvatar(
@@ -524,7 +636,7 @@ class _WeekScheduleScreenState extends State<WeekScheduleScreen> {
                           child: colorIndex == i
                               ? const Icon(
                                   Icons.check,
-                                  size: 15,
+                                  size: 14,
                                   color: Colors.white,
                                 )
                               : null,
@@ -589,7 +701,7 @@ class _WeekScheduleScreenState extends State<WeekScheduleScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              '支持两种格式：\n1) 中工金智教务 xskcb.do 返回的 JSON\n2) WakeUp 课程表 CSV（课程名称,星期,开始节,结束节,老师,地点,周数）',
+              '支持中工金智 JSON 或 WakeUp CSV（课程名称,星期,开始节,结束节,老师,地点,周数）',
               style: TextStyle(fontSize: 12),
             ),
             const SizedBox(height: 10),
@@ -625,9 +737,9 @@ class _WeekScheduleScreenState extends State<WeekScheduleScreen> {
                 }
               } catch (e) {
                 if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('导入失败：$e')),
-                  );
+                  ScaffoldMessenger.of(
+                    context,
+                  ).showSnackBar(SnackBar(content: Text('导入失败：$e')));
                 }
               }
             },
@@ -652,10 +764,451 @@ class _WeekScheduleScreenState extends State<WeekScheduleScreen> {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('已生成 RFC 5545 标准 .ics 日历内容并复制到剪贴板，保存为 .ics 文件即可导入系统日历'),
+          content: Text('已生成标准 .ics 日历内容并复制到剪贴板，保存为 .ics 文件即可导入系统日历'),
         ),
       );
     }
+  }
+}
+
+class _WeekGridPage extends StatelessWidget {
+  const _WeekGridPage({
+    required this.week,
+    required this.currentWeek,
+    required this.controller,
+    required this.onTapGroup,
+    required this.onTapEmptyCell,
+  });
+
+  final int week;
+  final int currentWeek;
+  final AppController controller;
+  final ValueChanged<_SlotGroup> onTapGroup;
+  final void Function(int day, int section) onTapEmptyCell;
+
+  List<_SlotGroup> _buildSlotGroups(int dayCount) {
+    final visible = controller.courses
+        .where(
+          (c) =>
+              c.dayOfWeek <= dayCount &&
+              (c.occursInWeek(week) || controller.showNonCurrentWeek),
+        )
+        .toList();
+
+    // Sort so current-week non-cancelled courses take top priority.
+    visible.sort((a, b) {
+      final aCur = a.occursInWeek(week) && !a.cancelled ? 0 : 1;
+      final bCur = b.occursInWeek(week) && !b.cancelled ? 0 : 1;
+      if (aCur != bCur) return aCur.compareTo(bCur);
+      final d = a.dayOfWeek.compareTo(b.dayOfWeek);
+      if (d != 0) return d;
+      return a.startSection.compareTo(b.startSection);
+    });
+
+    final groups = <_SlotGroup>[];
+    final used = <String>{};
+    for (final c in visible) {
+      if (used.contains(c.id)) continue;
+      final bucket = <Course>[c];
+      used.add(c.id);
+      for (final other in visible) {
+        if (used.contains(other.id)) continue;
+        if (other.dayOfWeek == c.dayOfWeek &&
+            other.startSection <= c.endSection &&
+            other.endSection >= c.startSection) {
+          bucket.add(other);
+          used.add(other.id);
+        }
+      }
+      groups.add(
+        _SlotGroup(
+          primary: bucket.first,
+          all: bucket,
+          isCurrentWeek: bucket.first.occursInWeek(week),
+        ),
+      );
+    }
+    return groups;
+  }
+
+  double? _currentTimeOffset(double rowHeight) {
+    final now = DateTime.now();
+    final nowMin = now.hour * 60 + now.minute;
+    final bells = controller.bells;
+    if (bells.isEmpty) return null;
+    if (nowMin < bells.first.startMinutes || nowMin > bells.last.endMinutes) {
+      return null;
+    }
+    for (var i = 0; i < bells.length; i++) {
+      final b = bells[i];
+      if (nowMin >= b.startMinutes && nowMin <= b.endMinutes) {
+        final frac =
+            (nowMin - b.startMinutes) / (b.endMinutes - b.startMinutes);
+        return (i + frac) * rowHeight;
+      }
+      if (i + 1 < bells.length &&
+          nowMin > b.endMinutes &&
+          nowMin < bells[i + 1].startMinutes) {
+        return (i + 1) * rowHeight;
+      }
+    }
+    return null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dayCount = controller.showWeekend ? 7 : 5;
+    final rowHeight = controller.gridRowHeight;
+    final cardRadius = controller.gridCardRadius;
+    final cardOpacity = controller.gridCardOpacity;
+    final now = DateTime.now();
+    final scheme = Theme.of(context).colorScheme;
+    final brightness = Theme.of(context).brightness;
+    final isDark = brightness == Brightness.dark;
+    final groups = _buildSlotGroups(dayCount);
+    final timeLineY = week == currentWeek
+        ? _currentTimeOffset(rowHeight)
+        : null;
+
+    return Column(
+      children: [
+        // Frosted weekday header bar
+        Container(
+          margin: const EdgeInsets.fromLTRB(10, 2, 10, 8),
+          padding: const EdgeInsets.fromLTRB(36, 6, 4, 6),
+          decoration: BoxDecoration(
+            color: (isDark ? const Color(0xFF1A2026) : Colors.white).withValues(
+              alpha: isDark ? 0.62 : 0.72,
+            ),
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: (isDark ? Colors.white : Colors.black).withValues(
+                alpha: isDark ? 0.08 : 0.05,
+              ),
+            ),
+          ),
+          child: Row(
+            children: [
+              for (var day = 1; day <= dayCount; day++)
+                Expanded(
+                  child: _DayHeaderCell(
+                    dayOfWeek: day,
+                    date: ZutAcademicCalendar.dateForWeekDay(
+                      controller.semesterStart,
+                      week,
+                      day,
+                    ),
+                    isToday: week == currentWeek && now.weekday == day,
+                  ),
+                ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(6, 0, 10, 110),
+            child: SizedBox(
+              height: rowHeight * 10,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Section axis
+                  SizedBox(
+                    width: 40,
+                    child: Column(
+                      children: [
+                        for (var s = 1; s <= 10; s++)
+                          SizedBox(
+                            height: rowHeight,
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Text(
+                                  '$s',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 12,
+                                    color: scheme.onSurface.withValues(
+                                      alpha: 0.85,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 1),
+                                Text(
+                                  controller.bells
+                                      .firstWhere(
+                                        (b) => b.section == s,
+                                        orElse: () => controller.bells.first,
+                                      )
+                                      .startText,
+                                  style: TextStyle(
+                                    fontSize: 9,
+                                    color: scheme.onSurfaceVariant.withValues(
+                                      alpha: 0.75,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  // Grid
+                  Expanded(
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final colW = constraints.maxWidth / dayCount;
+                        return Stack(
+                          children: [
+                            // Today column soft vertical highlight
+                            if (week == currentWeek && now.weekday <= dayCount)
+                              Positioned(
+                                left: (now.weekday - 1) * colW,
+                                top: 0,
+                                width: colW,
+                                height: rowHeight * 10,
+                                child: Container(
+                                  decoration: BoxDecoration(
+                                    color: scheme.primary.withValues(
+                                      alpha: isDark ? 0.08 : 0.045,
+                                    ),
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                ),
+                              ),
+                            // Subtle horizontal section lines + tap-to-add slots
+                            for (var r = 0; r < 10; r++)
+                              Positioned(
+                                top: r * rowHeight,
+                                left: 0,
+                                right: 0,
+                                height: rowHeight,
+                                child: Row(
+                                  children: [
+                                    for (var d = 1; d <= dayCount; d++)
+                                      Expanded(
+                                        child: GestureDetector(
+                                          behavior: HitTestBehavior.translucent,
+                                          onLongPress: () =>
+                                              onTapEmptyCell(d, r + 1),
+                                          child: Container(
+                                            decoration: BoxDecoration(
+                                              border: Border(
+                                                top: BorderSide(
+                                                  color: scheme.outlineVariant
+                                                      .withValues(
+                                                        alpha: r % 2 == 0
+                                                            ? 0.24
+                                                            : 0.11,
+                                                      ),
+                                                  width: 0.7,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            // Course cards
+                            for (final group in groups)
+                              _buildCourseCard(
+                                context,
+                                group: group,
+                                colW: colW,
+                                rowHeight: rowHeight,
+                                cardRadius: cardRadius,
+                                cardOpacity: cardOpacity,
+                                brightness: brightness,
+                              ),
+                            // Live current-time line
+                            if (timeLineY != null && now.weekday <= dayCount)
+                              Positioned(
+                                left: (now.weekday - 1) * colW,
+                                top: timeLineY - 3,
+                                width: colW,
+                                child: IgnorePointer(
+                                  child: Row(
+                                    children: [
+                                      Container(
+                                        width: 7,
+                                        height: 7,
+                                        decoration: BoxDecoration(
+                                          color: scheme.primary,
+                                          shape: BoxShape.circle,
+                                        ),
+                                      ),
+                                      Expanded(
+                                        child: Container(
+                                          height: 1.8,
+                                          color: scheme.primary.withValues(
+                                            alpha: 0.85,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCourseCard(
+    BuildContext context, {
+    required _SlotGroup group,
+    required double colW,
+    required double rowHeight,
+    required double cardRadius,
+    required double cardOpacity,
+    required Brightness brightness,
+  }) {
+    final c = group.primary;
+    final swatch = ZutAppTheme.swatchOf(c.colorIndex);
+    final isGhost = !group.isCurrentWeek;
+    final scheme = Theme.of(context).colorScheme;
+    final isDark = brightness == Brightness.dark;
+
+    final fill = isGhost
+        ? (isDark ? const Color(0xFF20242A) : const Color(0xFFEDF0F3))
+              .withValues(alpha: 0.55)
+        : swatch.fill(brightness).withValues(alpha: cardOpacity);
+    final ink = isGhost
+        ? scheme.onSurfaceVariant.withValues(alpha: 0.65)
+        : swatch.ink(brightness);
+    final borderColor = isGhost
+        ? scheme.outlineVariant.withValues(alpha: 0.45)
+        : swatch.accent.withValues(alpha: isDark ? 0.42 : 0.28);
+
+    return Positioned(
+      left: (c.dayOfWeek - 1) * colW + 2.5,
+      top: (c.startSection - 1) * rowHeight + 2.5,
+      width: colW - 5,
+      height: c.span * rowHeight - 5,
+      child: GestureDetector(
+        onTap: () => onTapGroup(group),
+        child: Container(
+          decoration: BoxDecoration(
+            color: fill,
+            borderRadius: BorderRadius.circular(cardRadius),
+            border: Border.all(color: borderColor, width: 0.9),
+            boxShadow: isGhost
+                ? null
+                : [
+                    BoxShadow(
+                      color: swatch.accent.withValues(
+                        alpha: isDark ? 0.14 : 0.08,
+                      ),
+                      blurRadius: 8,
+                      offset: const Offset(0, 3),
+                    ),
+                  ],
+          ),
+          child: Stack(
+            children: [
+              // Subtle top-left Morandi accent bar
+              if (!isGhost)
+                Positioned(
+                  left: 0,
+                  top: 8,
+                  bottom: 8,
+                  width: 3,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: swatch.accent,
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                  ),
+                ),
+              Padding(
+                padding: EdgeInsets.fromLTRB(isGhost ? 6 : 7.5, 6, 5, 5),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (isGhost)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 2),
+                        child: Text(
+                          '非本周',
+                          style: TextStyle(
+                            fontSize: 8.5,
+                            fontWeight: FontWeight.w700,
+                            color: scheme.onSurfaceVariant.withValues(
+                              alpha: 0.72,
+                            ),
+                          ),
+                        ),
+                      ),
+                    Text(
+                      c.name,
+                      maxLines: c.span >= 2 ? 3 : 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        height: 1.2,
+                        color: ink,
+                        decoration: c.cancelled
+                            ? TextDecoration.lineThrough
+                            : null,
+                      ),
+                    ),
+                    if (c.room.isNotEmpty) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        '@${c.room}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 9.2,
+                          height: 1.15,
+                          color: ink.withValues(alpha: 0.78),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (group.extraCount > 0)
+                Positioned(
+                  right: 4,
+                  top: 4,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 5,
+                      vertical: 1.5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: swatch.accent,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      '+${group.extraCount}',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 9,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -676,28 +1229,76 @@ class _DayHeaderCell extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 4),
       decoration: BoxDecoration(
-        color: isToday ? scheme.primaryContainer : Colors.transparent,
-        borderRadius: BorderRadius.circular(10),
+        color: isToday ? scheme.primary : Colors.transparent,
+        borderRadius: BorderRadius.circular(12),
       ),
       child: Column(
         children: [
           Text(
             weekdayShortNames[dayOfWeek - 1],
             style: TextStyle(
-              fontWeight: FontWeight.w700,
+              fontWeight: FontWeight.w800,
               fontSize: 12,
-              color: isToday ? scheme.primary : null,
+              color: isToday ? Colors.white : null,
             ),
           ),
           Text(
             '${date.month}/${date.day}',
             style: TextStyle(
-              fontSize: 10,
-              color: isToday ? scheme.primary : scheme.onSurfaceVariant,
+              fontSize: 9.5,
+              color: isToday
+                  ? Colors.white.withValues(alpha: 0.9)
+                  : scheme.onSurfaceVariant,
             ),
           ),
         ],
       ),
+    );
+  }
+}
+
+class _SliderRow extends StatelessWidget {
+  const _SliderRow({
+    required this.label,
+    required this.valueText,
+    required this.value,
+    required this.min,
+    required this.max,
+    required this.onChanged,
+  });
+
+  final String label;
+  final String valueText;
+  final double value;
+  final double min;
+  final double max;
+  final ValueChanged<double> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        SizedBox(
+          width: 84,
+          child: Text(label, style: const TextStyle(fontSize: 13)),
+        ),
+        Expanded(
+          child: Slider(
+            value: value.clamp(min, max),
+            min: min,
+            max: max,
+            onChanged: onChanged,
+          ),
+        ),
+        SizedBox(
+          width: 40,
+          child: Text(
+            valueText,
+            textAlign: TextAlign.end,
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+          ),
+        ),
+      ],
     );
   }
 }

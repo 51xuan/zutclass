@@ -91,7 +91,7 @@ class _CampusScreenState extends State<CampusScreen> {
     final scheme = Theme.of(context).colorScheme;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 114),
       children: [
         Card(
           child: Padding(
@@ -362,7 +362,7 @@ class _CampusScreenState extends State<CampusScreen> {
     }).toList();
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 114),
       children: [
         Card(
           child: Padding(
@@ -469,7 +469,7 @@ class _CampusScreenState extends State<CampusScreen> {
     final scheme = Theme.of(context).colorScheme;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 114),
       children: [
         TextField(
           decoration: const InputDecoration(

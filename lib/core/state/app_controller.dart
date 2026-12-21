@@ -28,6 +28,13 @@ class AppController extends ChangeNotifier {
   static const _kCustomEvents = 'zut_custom_events';
   static const _kWallpaperPath = 'zut_wallpaper_path';
   static const _kWallpaperOpacity = 'zut_wallpaper_opacity';
+  static const _kWallpaperBlur = 'zut_wallpaper_blur';
+  static const _kGridRowHeight = 'zut_grid_row_height';
+  static const _kGridCardRadius = 'zut_grid_card_radius';
+  static const _kGridCardOpacity = 'zut_grid_card_opacity';
+  static const _kShowNonCurrentWeek = 'zut_show_non_current_week';
+  static const _kShowWeekend = 'zut_show_weekend';
+  static const _kGlassEffect = 'zut_glass_effect';
   static const _kHomeOrder = 'zut_home_order';
   static const _kShowCat = 'zut_show_cat';
   static const _kCatPets = 'zut_cat_pets';
@@ -71,8 +78,29 @@ class AppController extends ChangeNotifier {
   String? _wallpaperPath;
   String? get wallpaperPath => _wallpaperPath;
 
-  double _wallpaperOpacity = 0.22;
+  double _wallpaperOpacity = 0.28;
   double get wallpaperOpacity => _wallpaperOpacity;
+
+  double _wallpaperBlur = 4.0;
+  double get wallpaperBlur => _wallpaperBlur;
+
+  double _gridRowHeight = 64.0;
+  double get gridRowHeight => _gridRowHeight;
+
+  double _gridCardRadius = 13.0;
+  double get gridCardRadius => _gridCardRadius;
+
+  double _gridCardOpacity = 0.92;
+  double get gridCardOpacity => _gridCardOpacity;
+
+  bool _showNonCurrentWeek = true;
+  bool get showNonCurrentWeek => _showNonCurrentWeek;
+
+  bool _showWeekend = true;
+  bool get showWeekend => _showWeekend;
+
+  bool _glassEffect = true;
+  bool get glassEffect => _glassEffect;
 
   List<String> _homeOrder = const [
     'countdown',
@@ -164,7 +192,14 @@ class AppController extends ChangeNotifier {
     }
 
     _wallpaperPath = p.getString(_kWallpaperPath);
-    _wallpaperOpacity = p.getDouble(_kWallpaperOpacity) ?? 0.22;
+    _wallpaperOpacity = p.getDouble(_kWallpaperOpacity) ?? 0.28;
+    _wallpaperBlur = p.getDouble(_kWallpaperBlur) ?? 4.0;
+    _gridRowHeight = p.getDouble(_kGridRowHeight) ?? 64.0;
+    _gridCardRadius = p.getDouble(_kGridCardRadius) ?? 13.0;
+    _gridCardOpacity = p.getDouble(_kGridCardOpacity) ?? 0.92;
+    _showNonCurrentWeek = p.getBool(_kShowNonCurrentWeek) ?? true;
+    _showWeekend = p.getBool(_kShowWeekend) ?? true;
+    _glassEffect = p.getBool(_kGlassEffect) ?? true;
     _homeOrder = p.getStringList(_kHomeOrder) ?? _homeOrder;
     _showCat = p.getBool(_kShowCat) ?? true;
     _catPets = p.getInt(_kCatPets) ?? 0;
@@ -347,6 +382,13 @@ class AppController extends ChangeNotifier {
       await p.setString(_kWallpaperPath, _wallpaperPath!);
     }
     await p.setDouble(_kWallpaperOpacity, _wallpaperOpacity);
+    await p.setDouble(_kWallpaperBlur, _wallpaperBlur);
+    await p.setDouble(_kGridRowHeight, _gridRowHeight);
+    await p.setDouble(_kGridCardRadius, _gridCardRadius);
+    await p.setDouble(_kGridCardOpacity, _gridCardOpacity);
+    await p.setBool(_kShowNonCurrentWeek, _showNonCurrentWeek);
+    await p.setBool(_kShowWeekend, _showWeekend);
+    await p.setBool(_kGlassEffect, _glassEffect);
     await p.setStringList(_kHomeOrder, _homeOrder);
     await p.setBool(_kShowCat, _showCat);
     await p.setInt(_kCatPets, _catPets);
@@ -415,9 +457,42 @@ class AppController extends ChangeNotifier {
     await _syncWidgets();
   }
 
-  Future<void> setWallpaper(String? path, {double? opacity}) async {
+  Future<void> setWallpaper(
+    String? path, {
+    double? opacity,
+    double? blur,
+  }) async {
     _wallpaperPath = path;
-    if (opacity != null) _wallpaperOpacity = opacity.clamp(0.05, 0.75);
+    if (opacity != null) _wallpaperOpacity = opacity.clamp(0.05, 0.85);
+    if (blur != null) _wallpaperBlur = blur.clamp(0.0, 20.0);
+    notifyListeners();
+    await _persistAll();
+  }
+
+  Future<void> updateAppearance({
+    double? gridRowHeight,
+    double? gridCardRadius,
+    double? gridCardOpacity,
+    double? wallpaperBlur,
+    bool? showNonCurrentWeek,
+    bool? showWeekend,
+    bool? glassEffect,
+  }) async {
+    if (gridRowHeight != null) {
+      _gridRowHeight = gridRowHeight.clamp(50.0, 88.0);
+    }
+    if (gridCardRadius != null) {
+      _gridCardRadius = gridCardRadius.clamp(6.0, 20.0);
+    }
+    if (gridCardOpacity != null) {
+      _gridCardOpacity = gridCardOpacity.clamp(0.55, 1.0);
+    }
+    if (wallpaperBlur != null) {
+      _wallpaperBlur = wallpaperBlur.clamp(0.0, 20.0);
+    }
+    if (showNonCurrentWeek != null) _showNonCurrentWeek = showNonCurrentWeek;
+    if (showWeekend != null) _showWeekend = showWeekend;
+    if (glassEffect != null) _glassEffect = glassEffect;
     notifyListeners();
     await _persistAll();
   }

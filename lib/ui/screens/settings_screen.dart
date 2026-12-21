@@ -34,7 +34,7 @@ class SettingsScreen extends StatelessWidget {
         ),
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 114),
         children: [
           _SectionTitle('中原工学院校区与作息'),
           Card(
@@ -164,7 +164,7 @@ class SettingsScreen extends StatelessWidget {
                           child: Slider(
                             value: controller.wallpaperOpacity,
                             min: 0.05,
-                            max: 0.65,
+                            max: 0.75,
                             onChanged: (v) => controller.setWallpaper(
                               controller.wallpaperPath,
                               opacity: v,
@@ -173,7 +173,39 @@ class SettingsScreen extends StatelessWidget {
                         ),
                       ],
                     ),
+                    Row(
+                      children: [
+                        const Text('高斯模糊度'),
+                        Expanded(
+                          child: Slider(
+                            value: controller.wallpaperBlur,
+                            min: 0.0,
+                            max: 20.0,
+                            onChanged: (v) => controller.setWallpaper(
+                              controller.wallpaperPath,
+                              blur: v,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ],
+                  const Divider(height: 20),
+                  SwitchListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('全局磨砂玻璃质感'),
+                    value: controller.glassEffect,
+                    onChanged: (v) => controller.updateAppearance(glassEffect: v),
+                  ),
+                  SwitchListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('周课表灰显非本周课程'),
+                    value: controller.showNonCurrentWeek,
+                    onChanged: (v) =>
+                        controller.updateAppearance(showNonCurrentWeek: v),
+                  ),
                 ],
               ),
             ),
@@ -275,7 +307,7 @@ class SettingsScreen extends StatelessWidget {
                 ),
                 const ListTile(
                   leading: Icon(Icons.info_outline_rounded),
-                  title: Text('中工课表 · ZUTClass v1.0.0'),
+                  title: Text('中工课表 · ZUTClass v2.0.0'),
                   subtitle: Text(
                     '专为中原工学院同学打造的开源无广告校园助手\n博学弘德 · 自强不息',
                   ),

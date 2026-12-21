@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -10,6 +11,7 @@ import 'ui/screens/settings_screen.dart';
 import 'ui/screens/study_screen.dart';
 import 'ui/screens/today_screen.dart';
 import 'ui/screens/week_schedule_screen.dart';
+import 'ui/widgets/glass_card.dart';
 
 class ZutClassApp extends StatelessWidget {
   const ZutClassApp({super.key});
@@ -43,7 +45,7 @@ class _MainShellState extends State<MainShell> {
   int _campusSubTab = 0;
 
   static const _tabs = [
-    (label: '今日', icon: Icons.today_outlined, active: Icons.today_rounded),
+    (label: '今日', icon: Icons.wb_sunny_outlined, active: Icons.wb_sunny_rounded),
     (
       label: '课表',
       icon: Icons.calendar_view_week_outlined,
@@ -51,13 +53,13 @@ class _MainShellState extends State<MainShell> {
     ),
     (
       label: '学习',
-      icon: Icons.menu_book_outlined,
-      active: Icons.menu_book_rounded,
+      icon: Icons.auto_stories_outlined,
+      active: Icons.auto_stories_rounded,
     ),
     (
       label: '校园',
-      icon: Icons.account_balance_outlined,
-      active: Icons.account_balance_rounded,
+      icon: Icons.explore_outlined,
+      active: Icons.explore_rounded,
     ),
     (
       label: '设置',
@@ -76,6 +78,8 @@ class _MainShellState extends State<MainShell> {
   @override
   Widget build(BuildContext context) {
     final controller = context.watch<AppController>();
+    final brightness = Theme.of(context).brightness;
+    final spec = controller.palette.resolve(brightness);
     final width = MediaQuery.sizeOf(context).width;
     final wide = width >= 840;
     final wallpaper = controller.wallpaperPath;
@@ -98,26 +102,44 @@ class _MainShellState extends State<MainShell> {
     return Stack(
       children: [
         Positioned.fill(
-          child: ColoredBox(color: Theme.of(context).scaffoldBackgroundColor),
+          child: AmbientBackdrop(
+            paper: spec.paper,
+            glowA: spec.glowA,
+            glowB: spec.glowB,
+          ),
         ),
         if (hasWallpaper)
           Positioned.fill(
             child: Opacity(
               opacity: controller.wallpaperOpacity,
-              child: Image.file(
-                File(wallpaper),
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => const SizedBox.shrink(),
-              ),
+              child: controller.wallpaperBlur > 0.2
+                  ? ImageFiltered(
+                      imageFilter: ImageFilter.blur(
+                        sigmaX: controller.wallpaperBlur,
+                        sigmaY: controller.wallpaperBlur,
+                      ),
+                      child: Image.file(
+                        File(wallpaper),
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                      ),
+                    )
+                  : Image.file(
+                      File(wallpaper),
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                    ),
             ),
           ),
         Scaffold(
           backgroundColor: Colors.transparent,
+          extendBody: !wide,
           body: Row(
             children: [
               if (wide)
                 NavigationRail(
                   extended: width >= 1100,
+                  backgroundColor: Colors.transparent,
                   selectedIndex: _index,
                   onDestinationSelected: (i) => setState(() => _index = i),
                   destinations: [
@@ -134,72 +156,103 @@ class _MainShellState extends State<MainShell> {
               ),
             ],
           ),
-          bottomNavigationBar: wide ? null : _buildFloatingPillBar(context),
+          bottomNavigationBar: wide
+              ? null
+              : _buildFrostedPillBar(context, controller),
         ),
       ],
     );
   }
 
-  Widget _buildFloatingPillBar(BuildContext context) {
+  Widget _buildFrostedPillBar(BuildContext context, AppController controller) {
     final scheme = Theme.of(context).colorScheme;
-    return SafeArea(
-      top: false,
-      minimum: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-      child: Material(
-        color: scheme.surfaceContainerLowest.withValues(alpha: 0.94),
-        elevation: 6,
-        shadowColor: scheme.shadow.withValues(alpha: 0.2),
-        borderRadius: BorderRadius.circular(32),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-          child: Row(
-            children: [
-              for (var i = 0; i < _tabs.length; i++)
-                Expanded(
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(24),
-                    onTap: () => setState(() => _index = i),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 200),
-                      padding: const EdgeInsets.symmetric(vertical: 6),
-                      decoration: BoxDecoration(
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final useBlur = controller.glassEffect;
+
+    Widget bar = Container(
+      decoration: BoxDecoration(
+        color: (isDark ? const Color(0xFF171C21) : Colors.white).withValues(
+          alpha: useBlur ? (isDark ? 0.72 : 0.80) : 0.96,
+        ),
+        borderRadius: BorderRadius.circular(30),
+        border: Border.all(
+          color: (isDark ? Colors.white : Colors.black).withValues(
+            alpha: isDark ? 0.12 : 0.06,
+          ),
+          width: 0.9,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.34 : 0.08),
+            blurRadius: 24,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      child: Row(
+        children: [
+          for (var i = 0; i < _tabs.length; i++)
+            Expanded(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => setState(() => _index = i),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  decoration: BoxDecoration(
+                    color: _index == i
+                        ? scheme.primary.withValues(alpha: isDark ? 0.24 : 0.13)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(22),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        _index == i ? _tabs[i].active : _tabs[i].icon,
+                        size: 21,
                         color: _index == i
-                            ? scheme.primaryContainer
-                            : Colors.transparent,
-                        borderRadius: BorderRadius.circular(24),
+                            ? scheme.primary
+                            : scheme.onSurfaceVariant,
                       ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            _index == i ? _tabs[i].active : _tabs[i].icon,
-                            size: 22,
-                            color: _index == i
-                                ? scheme.primary
-                                : scheme.onSurfaceVariant,
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            _tabs[i].label,
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: _index == i
-                                  ? FontWeight.w700
-                                  : FontWeight.w500,
-                              color: _index == i
-                                  ? scheme.primary
-                                  : scheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
+                      const SizedBox(height: 2),
+                      Text(
+                        _tabs[i].label,
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: _index == i
+                              ? FontWeight.w800
+                              : FontWeight.w500,
+                          color: _index == i
+                              ? scheme.primary
+                              : scheme.onSurfaceVariant,
+                        ),
                       ),
-                    ),
+                    ],
                   ),
                 ),
-            ],
-          ),
-        ),
+              ),
+            ),
+        ],
       ),
+    );
+
+    if (useBlur) {
+      bar = ClipRRect(
+        borderRadius: BorderRadius.circular(30),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+          child: bar,
+        ),
+      );
+    }
+
+    return SafeArea(
+      top: false,
+      minimum: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      child: bar,
     );
   }
 }
