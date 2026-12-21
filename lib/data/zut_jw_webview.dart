@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
@@ -10,14 +11,10 @@ enum ZutPortalMode { schedule, idleClassrooms }
 
 enum _ZutChannel { portal, webvpn, emapHome }
 
-/// Interactive WebView for official Zhongyuan University of Technology portals:
-/// - Primary (`i.zut.edu.cn/login`): Enters 中原工学院网上办事服务大厅 so Wisedu
-///   issues the proper `_WEU` app-bound cookie via `/appShow?appId=...` (avoiding 403).
-/// - WebVPN (`wpn.zut.edu.cn/login?cas_login=true`): Works on 5G/off-campus networks.
-/// - EmapHome (`i.zut.edu.cn/jwapp/sys/emaphome/portal/index.do`): Direct JW portal.
-///
-/// Injects a same-tab navigation shim (`window.open` & `target="_blank"`) so
-/// clicking app cards inside 融合门户 or WebVPN opens cleanly inside this WebView.
+/// Interactive WebView for official Zhongyuan University of Technology portals.
+/// Uses a `JavaScriptChannel` (`ZutBridge`) so async `fetch()` calls resolve
+/// cleanly on Android WebView (where `evaluateJavascript` cannot await Promises),
+/// paired with a rendered-DOM fallback extractor for Wisedu `wdkb` cards.
 class ZutJwWebViewScreen extends StatefulWidget {
   const ZutJwWebViewScreen({
     super.key,
@@ -38,6 +35,7 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
   bool _extracting = false;
   bool _pageHasError = false;
   String? _statusNote;
+  Completer<String>? _pendingExtract;
 
   String _urlFor(_ZutChannel channel) {
     return switch (channel) {
@@ -61,8 +59,7 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
     if (_pageHasError) return false;
     if (_isOnWdkb) return true;
     if (_isOnLogin) return false;
-    final lower = _currentUrl.toLowerCase();
-    return lower.contains('zut.edu.cn');
+    return _currentUrl.toLowerCase().contains('zut.edu.cn');
   }
 
   static const _sameTabShimJs = r'''
@@ -94,6 +91,15 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
 
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..addJavaScriptChannel(
+        'ZutBridge',
+        onMessageReceived: (message) {
+          final completer = _pendingExtract;
+          if (completer != null && !completer.isCompleted) {
+            completer.complete(message.message);
+          }
+        },
+      )
       ..setNavigationDelegate(
         NavigationDelegate(
           onProgress: (p) {
@@ -164,11 +170,98 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
     if (_extracting) return;
     setState(() {
       _extracting = true;
-      _statusNote = '正在查找课表应用权限并提取当前学期课表...';
+      _statusNote = '正在读取当前学期课表数据...';
     });
+
+    final completer = Completer<String>();
+    _pendingExtract = completer;
 
     const js = r'''
 (async function() {
+  function send(obj) {
+    try {
+      ZutBridge.postMessage(JSON.stringify(obj));
+    } catch (e) {}
+  }
+
+  function parseDayNum(ch) {
+    const map = {'1':1,'2':2,'3':3,'4':4,'5':5,'6':6,'7':7,'一':1,'二':2,'三':3,'四':4,'五':5,'六':6,'日':7,'天':7};
+    return map[ch] || 1;
+  }
+
+  function extractFromDom() {
+    const out = [];
+    const seen = new Set();
+    const docs = [document];
+    try {
+      for (const f of document.querySelectorAll('iframe')) {
+        if (f.contentDocument) docs.push(f.contentDocument);
+      }
+    } catch (_) {}
+
+    const timeRe = /((?:\d+(?:-\d+)?周(?:\([单双]\))?[,，]?)+)[,，]\s*星期([1-7一二三四五六日天])[,，]\s*(\d+)\s*[-~]\s*(\d+)\s*节(?:[,，]\s*([^\n]+))?/;
+
+    for (const doc of docs) {
+      // Look for smallest card containers that include a schedule time pattern.
+      const candidates = doc.querySelectorAll('div, td, li');
+      for (const el of candidates) {
+        const text = (el.innerText || '').trim();
+        if (!text || text.length > 350 || !text.includes('星期') || !text.includes('节')) continue;
+        // Skip outer containers that wrap multiple cards
+        let childMatch = false;
+        for (const ch of el.children) {
+          const ct = (ch.innerText || '').trim();
+          if (ct && timeRe.test(ct)) {
+            childMatch = true;
+            break;
+          }
+        }
+        if (childMatch) continue;
+
+        const m = timeRe.exec(text);
+        if (!m) continue;
+
+        const lines = text.split(/\n+/).map(s => s.trim()).filter(Boolean);
+        const timeLineIdx = lines.findIndex(l => timeRe.test(l));
+        const before = timeLineIdx > 0 ? lines.slice(0, timeLineIdx) : [];
+        const after = timeLineIdx >= 0 ? lines.slice(timeLineIdx + 1) : [];
+
+        let name = before.length > 0 ? before[0] : '未命名课程';
+        name = name.replace(/^实\s*/, '').replace(/^[A-Z]{1,4}\d{5,}\s+/, '').trim();
+        let teacher = '';
+        if (before.length >= 2) {
+          teacher = before[before.length - 1];
+          if (before.length >= 3) {
+            name = before.slice(0, before.length - 1).join(' ').replace(/^实\s*/, '').trim();
+          }
+        }
+        let room = (m[5] || '').trim();
+        if (!room && after.length > 0) {
+          room = after.join(' ').trim();
+        }
+
+        const weeksText = m[1];
+        const day = parseDayNum(m[2]);
+        const start = parseInt(m[3], 10);
+        const end = parseInt(m[4], 10);
+        const key = [name, day, start, end, weeksText, room].join('|');
+        if (seen.has(key)) continue;
+        seen.add(key);
+
+        out.push({
+          KCM: name,
+          SKJS: teacher,
+          JASMC: room,
+          SKXQ: day,
+          KSJC: start,
+          JSJC: end,
+          ZCMC: weeksText
+        });
+      }
+    }
+    return out;
+  }
+
   try {
     const href = window.location.href;
     const marker = '/jwapp/sys/wdkb/';
@@ -177,26 +270,6 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
     if (idx >= 0) {
       base = href.substring(0, idx + marker.length);
     } else {
-      // On portal homepage (i.zut.edu.cn/new/index.html), try locating wdkb appId
-      // and calling /appShow?appId=... first so Wisedu issues the app-bound _WEU cookie.
-      try {
-        const searchRes = await fetch('/jsonp/serviceSearchCustom.json?searchKey=%E8%AF%BE%E8%A1%A8&pageNumber=1&pageSize=20', {
-          credentials: 'include'
-        });
-        if (searchRes.ok) {
-          const sJson = await searchRes.json();
-          const list = (sJson && sJson.hasLogin !== false && (sJson.data || sJson.rows || (sJson.datas && sJson.datas.rows))) || [];
-          for (const app of list) {
-            const name = String(app.appName || app.name || '');
-            const url = String(app.openUrl || app.appUrl || '');
-            const appId = String(app.appId || app.id || '');
-            if ((name.includes('我的课表') || url.includes('wdkb')) && appId) {
-              await fetch('/appShow?appId=' + encodeURIComponent(appId), { credentials: 'include' });
-              break;
-            }
-          }
-        }
-      } catch (_) {}
       base = '/jwapp/sys/wdkb/';
     }
 
@@ -205,25 +278,27 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
       'X-Requested-With': 'XMLHttpRequest'
     };
 
-    const termRes = await fetch(base + 'modules/jshkcb/dqxnxq.do', {
-      method: 'POST',
-      credentials: 'include',
-      headers: commonHeaders
-    });
-    if (termRes.status === 403) {
-      return JSON.stringify({
-        ok: false,
-        needOpenApp: true,
-        error: '需要先在上方网页中点开「我的课表」应用获取权限(_WEU)，打开看到课表后再点提取！'
-      });
-    }
-    const termText = await termRes.text();
     let xnxqdm = '';
     try {
-      const termJson = JSON.parse(termText);
-      const rows = (termJson && termJson.datas && termJson.datas.dqxnxq && termJson.datas.dqxnxq.rows) || [];
-      if (rows.length > 0) xnxqdm = rows[0].DM || rows[0].XNXQDM || '';
+      const termRes = await fetch(base + 'modules/jshkcb/dqxnxq.do', {
+        method: 'POST',
+        credentials: 'include',
+        headers: commonHeaders
+      });
+      if (termRes.ok) {
+        const termJson = await termRes.json();
+        const rows = (termJson && termJson.datas && termJson.datas.dqxnxq && termJson.datas.dqxnxq.rows) || [];
+        if (rows.length > 0) xnxqdm = rows[0].DM || rows[0].XNXQDM || '';
+      }
     } catch (_) {}
+
+    // Also try reading selected semester code directly from page dropdown if present
+    if (!xnxqdm) {
+      try {
+        const m = document.body.innerHTML.match(/20\d{2}-20\d{2}-[12]/);
+        if (m) xnxqdm = m[0];
+      } catch (_) {}
+    }
 
     const body = xnxqdm ? ('XNXQDM=' + encodeURIComponent(xnxqdm)) : '';
     const mergedRows = [];
@@ -268,30 +343,38 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
       } catch (_) {}
     }
 
-    if (mergedRows.length === 0) {
-      return JSON.stringify({
-        ok: false,
-        needOpenApp: true,
-        error: '当前地址(' + window.location.host + ')未返回课表接口数据，请确认已点开「我的课表」且页面已显示课程后重试。'
-      });
+    if (mergedRows.length > 0) {
+      send({ok: true, source: 'api', xnxqdm: xnxqdm, payload: mergedRows});
+      return;
     }
-    return JSON.stringify({ok: true, xnxqdm: xnxqdm, payload: mergedRows});
+
+    // Fallback: parse the already-rendered Wisedu timetable cards from DOM
+    const domRows = extractFromDom();
+    if (domRows.length > 0) {
+      send({ok: true, source: 'dom', xnxqdm: xnxqdm, payload: domRows});
+      return;
+    }
+
+    send({
+      ok: false,
+      error: '未在当前页面(' + window.location.host + ')提取到课表，请确认已展开显示完整课表后再点提取。'
+    });
   } catch (e) {
-    return JSON.stringify({ok: false, error: String(e)});
+    send({ok: false, error: '脚本异常: ' + String(e)});
   }
-})()
+})();
 ''';
 
     try {
-      final raw = await _controller.runJavaScriptReturningResult(js);
-      var text = raw.toString();
-      if (text.startsWith('"') && text.endsWith('"')) {
-        text = jsonDecode(text) as String;
-      }
-      final wrapper = jsonDecode(text) as Map<String, dynamic>;
+      await _controller.runJavaScript(js);
+      final raw = await completer.future.timeout(
+        const Duration(seconds: 15),
+        onTimeout: () => jsonEncode({'ok': false, 'error': '提取超时，请重试'}),
+      );
+      final wrapper = jsonDecode(raw) as Map<String, dynamic>;
       if (wrapper['ok'] != true) {
         if (mounted) {
-          setState(() => _statusNote = '${wrapper['error'] ?? '提取未成功，请先点开我的课表'}');
+          setState(() => _statusNote = '${wrapper['error'] ?? '提取失败'}');
         }
         return;
       }
@@ -301,19 +384,20 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
       if (courses.isEmpty) {
         if (mounted) {
           setState(() {
-            _statusNote = '未检测到课程数据，请先在页面点开「我的课表」看到课程后再点提取';
+            _statusNote = '未解析出有效课程，请确认页面已显示课表后重试';
           });
         }
         return;
       }
       if (!mounted) return;
+      final sourceTag = wrapper['source'] == 'dom' ? '页面解析' : '教务接口';
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: Text('已提取 ${courses.length} 条课程记录'),
+          title: Text('已提取 ${courses.length} 条课程（$sourceTag）'),
           content: SizedBox(
             width: double.maxFinite,
-            height: 240,
+            height: 260,
             child: ListView.separated(
               itemCount: courses.length,
               separatorBuilder: (_, _) => const Divider(height: 1),
@@ -350,6 +434,7 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
         setState(() => _statusNote = '提取失败：$e');
       }
     } finally {
+      _pendingExtract = null;
       if (mounted) setState(() => _extracting = false);
     }
   }
