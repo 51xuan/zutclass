@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
@@ -381,9 +381,8 @@ class SettingsScreen extends StatelessWidget {
             width: double.maxFinite,
             height: 280,
             child: ReorderableListView(
-              onReorder: (oldIndex, newIndex) {
+              onReorderItem: (oldIndex, newIndex) {
                 setLocal(() {
-                  if (newIndex > oldIndex) newIndex -= 1;
                   final item = items.removeAt(oldIndex);
                   items.insert(newIndex, item);
                 });
