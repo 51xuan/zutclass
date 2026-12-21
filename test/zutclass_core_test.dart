@@ -3,7 +3,12 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zutclass/core/models/course.dart';
 import 'package:zutclass/core/models/electricity_model.dart';
+import 'package:zutclass/core/models/exam_model.dart';
 import 'package:zutclass/core/models/friend_schedule.dart';
+import 'package:zutclass/core/models/grade_model.dart';
+import 'package:zutclass/core/models/pickup_model.dart';
+import 'package:zutclass/core/models/schedule_adjustment.dart';
+import 'package:zutclass/core/models/semester_stats.dart';
 import 'package:zutclass/core/models/zut_calendar.dart';
 import 'package:zutclass/data/zut_electricity_service.dart';
 import 'package:zutclass/data/zut_jw_parser.dart';
@@ -177,6 +182,130 @@ void main() {
         free.any((s) => s.dayOfWeek == 1 && s.startSection == 3),
         isTrue,
       );
+    });
+  });
+
+  group('GradeParser & GpaSummary', () {
+    test('parses Wisedu grades and calculates weighted GPA & simulation', () {
+      final raw = jsonEncode({
+        'datas': {
+          'xscjcx': {
+            'rows': [
+              {
+                'KCM': '计算机组成原理',
+                'XNXQDM': '2025-2026-2',
+                'XF': '4.0',
+                'ZCJ': '90',
+                'XFJD': '4.0',
+              },
+              {
+                'KCM': 'TCP/IP原理与应用',
+                'XNXQDM': '2026-2027-1',
+                'XF': '2.0',
+                'ZCJ': '80',
+              },
+            ],
+          },
+        },
+      });
+      final grades = GradeParser.parseWiseduJson(raw);
+      expect(grades, hasLength(2));
+      expect(grades[1].gpa, closeTo(3.0, 0.01));
+
+      final summary = GpaSummary.compute(grades);
+      expect(summary.totalCredits, closeTo(6.0, 0.01));
+      expect(summary.weightedGpa, closeTo(22.0 / 6.0, 0.02));
+      expect(summary.byTerm, hasLength(2));
+
+      final sim = summary.simulate(addedCredits: 6.0, targetGpa: 4.0);
+      expect(sim, greaterThan(summary.weightedGpa));
+    });
+  });
+
+  group('ExamParser, ScheduleAdjustment & PickupSmsParser', () {
+    test('parses official Wisedu exams and computes countdown date', () {
+      final raw = jsonEncode([
+        {
+          'KCM': '操作系统',
+          'KSSJ': '2027-01-08 09:00-11:00',
+          'JASMC': '3号教学组团 402',
+          'ZWH': '18',
+        },
+      ]);
+      final exams = ExamParser.parseWiseduJson(raw);
+      expect(exams, hasLength(1));
+      expect(exams.first.seatNo, '18');
+      expect(exams.first.startDate, DateTime(2027, 1, 8));
+    });
+
+    test('resolves holiday-off and weekday-swap adjustments', () {
+      const wedCourse = Course(
+        id: 'w1',
+        name: '数字逻辑',
+        teacher: '周老师',
+        room: '2号教学组团 305',
+        dayOfWeek: 3,
+        startSection: 1,
+        endSection: 2,
+        weeks: [1, 2, 3, 4, 5],
+      );
+      final semesterStart = DateTime(2026, 9, 7);
+      final saturday = DateTime(2026, 9, 12); // Week 1 Saturday
+      final swap = ScheduleAdjustment(
+        dateKey: ScheduleAdjustment.keyOf(saturday),
+        kind: AdjustmentKind.swapWeekday,
+        targetWeekday: 3,
+        note: '国庆补课',
+      );
+      final resolved = ScheduleAdjustmentResolver.resolve(
+        allCourses: const [wedCourse],
+        semesterStart: semesterStart,
+        date: saturday,
+        adjustments: [swap],
+      );
+      expect(resolved.courses, hasLength(1));
+      expect(resolved.courses.first.name, '数字逻辑');
+    });
+
+    test('parses Chinese express pickup SMS accurately', () {
+      final item = PickupSmsParser.parse(
+        '【菜鸟驿站】您的顺丰包裹已到中原工学院南苑驿站，请凭取件码 12-3-4567 领取。',
+      );
+      expect(item.code, '12-3-4567');
+      expect(item.courier, '顺丰');
+      expect(item.station, contains('南苑驿站'));
+    });
+
+    test('computes semester early-8 count and top building', () {
+      const list = [
+        Course(
+          id: '1',
+          name: '高数',
+          teacher: '王',
+          room: '3号教学组团 302',
+          dayOfWeek: 1,
+          startSection: 1,
+          endSection: 2,
+          weeks: [1, 2, 3, 4],
+          credit: 4,
+        ),
+        Course(
+          id: '2',
+          name: '英语',
+          teacher: '李',
+          room: '3号教学组团 405',
+          dayOfWeek: 1,
+          startSection: 5,
+          endSection: 6,
+          weeks: [1, 2],
+          credit: 2,
+        ),
+      ];
+      final stats = SemesterStats.compute(list);
+      expect(stats.earlyEightCount, 4);
+      expect(stats.topBuilding, '3号教学组团');
+      expect(stats.busiestWeekday, 1);
+      expect(stats.totalCredits, 6);
     });
   });
 }

@@ -1,13 +1,20 @@
-import 'package:material_ui/material_ui.dart';
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/models/course.dart';
+import '../../core/models/exam_model.dart';
 import '../../core/models/friend_schedule.dart';
+import '../../core/models/grade_model.dart';
 import '../../core/models/task_model.dart';
 import '../../core/models/zut_calendar.dart';
 import '../../core/state/app_controller.dart';
+import '../../data/zut_jw_webview.dart';
+import '../widgets/glass_card.dart';
+import 'semester_stats_screen.dart';
 
 class StudyScreen extends StatefulWidget {
   const StudyScreen({super.key});
@@ -17,10 +24,12 @@ class StudyScreen extends StatefulWidget {
 }
 
 class _StudyScreenState extends State<StudyScreen> {
-  int _segment = 0; // 0: tasks, 1: calendar, 2: friends
+  int _segment = 0; // 0: grades/GPA, 1: exams & tasks, 2: calendar, 3: friends
   bool _onlyExams = false;
   int? _friendWeek;
   final Set<String> _selectedFriendIds = {};
+  double _simCredits = 18.0;
+  double _simGpa = 3.8;
 
   @override
   Widget build(BuildContext context) {
@@ -29,17 +38,27 @@ class _StudyScreenState extends State<StudyScreen> {
       backgroundColor: Colors.transparent,
       appBar: AppBar(
         title: const Text(
-          '学习与校历',
-          style: TextStyle(fontWeight: FontWeight.w800),
+          '学业与考试',
+          style: TextStyle(fontWeight: FontWeight.w900),
         ),
         actions: [
-          if (_segment == 0)
+          IconButton(
+            tooltip: '学期统计 / 调休 / 存档',
+            icon: const Icon(Icons.bar_chart_rounded),
+            onPressed: () {
+              Navigator.push<void>(
+                context,
+                MaterialPageRoute(builder: (_) => const SemesterToolsScreen()),
+              );
+            },
+          ),
+          if (_segment == 1)
             IconButton(
               tooltip: '添加待办或考试',
               icon: const Icon(Icons.add_task_rounded),
               onPressed: () => _openTaskDialog(context, controller),
             )
-          else if (_segment == 1)
+          else if (_segment == 2)
             IconButton(
               tooltip: '添加自定义倒计时',
               icon: const Icon(Icons.event_available_rounded),
@@ -49,23 +68,32 @@ class _StudyScreenState extends State<StudyScreen> {
       ),
       body: Column(
         children: [
-          Padding(
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-            child: SegmentedButton<int>(
-              showSelectedIcon: false,
-              segments: const [
-                ButtonSegment(value: 0, label: Text('待办 / 考试')),
-                ButtonSegment(value: 1, label: Text('中工校历')),
-                ButtonSegment(value: 2, label: Text('好友空课')),
+            child: Row(
+              children: [
+                for (final item in const [
+                  (0, '成绩 / GPA'),
+                  (1, '考试 / 待办'),
+                  (2, '中工校历'),
+                  (3, '好友空课'),
+                ]) ...[
+                  ChoiceChip(
+                    label: Text(item.$2),
+                    selected: _segment == item.$1,
+                    onSelected: (_) => setState(() => _segment = item.$1),
+                  ),
+                  const SizedBox(width: 8),
+                ],
               ],
-              selected: {_segment},
-              onSelectionChanged: (s) => setState(() => _segment = s.first),
             ),
           ),
           Expanded(
             child: switch (_segment) {
-              0 => _buildTasksTab(context, controller),
-              1 => _buildCalendarTab(context, controller),
+              0 => _buildGradesTab(context, controller),
+              1 => _buildExamsAndTasksTab(context, controller),
+              2 => _buildCalendarTab(context, controller),
               _ => _buildFriendsTab(context, controller),
             },
           ),
@@ -74,36 +102,473 @@ class _StudyScreenState extends State<StudyScreen> {
     );
   }
 
-  Widget _buildTasksTab(BuildContext context, AppController controller) {
+  // ==================== 0. GRADES & GPA ====================
+
+  Widget _buildGradesTab(BuildContext context, AppController controller) {
+    final grades = controller.grades;
+    final summary = GpaSummary.compute(grades);
+    final projected = summary.simulate(
+      addedCredits: _simCredits,
+      targetGpa: _simGpa,
+    );
+    final scheme = Theme.of(context).colorScheme;
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 114),
+      children: [
+        GlassCard(
+          enableBlur: controller.glassEffect,
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '加权平均绩点 (GPA)',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: scheme.onSurfaceVariant,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        grades.isEmpty
+                            ? '--'
+                            : summary.weightedGpa.toStringAsFixed(2),
+                        style: TextStyle(
+                          fontSize: 34,
+                          fontWeight: FontWeight.w900,
+                          color: scheme.primary,
+                          height: 1.1,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const Spacer(),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        '加权均分 ${grades.isEmpty ? "--" : summary.weightedScore.toStringAsFixed(1)}',
+                        style: const TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '已修 ${summary.totalCredits.toStringAsFixed(1)} 学分 · ${grades.length} 门',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: () => _importGradesFromJw(context, controller),
+                      icon: const Icon(Icons.school_outlined, size: 18),
+                      label: const Text('融合门户查成绩'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  OutlinedButton.icon(
+                    onPressed: () => _openManualGradeDialog(context, controller),
+                    icon: const Icon(Icons.add_rounded, size: 18),
+                    label: const Text('手录'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        if (summary.byTerm.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          GlassCard(
+            enableBlur: controller.glassEffect,
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  '各学期 GPA 走势',
+                  style: TextStyle(fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  height: 120,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      for (final point in summary.byTerm)
+                        Expanded(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.end,
+                            children: [
+                              Text(
+                                point.gpa.toStringAsFixed(2),
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w800,
+                                  color: scheme.primary,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Container(
+                                width: 24,
+                                height: math.max(
+                                  10,
+                                  74 * (point.gpa / 5.0).clamp(0.0, 1.0),
+                                ),
+                                decoration: BoxDecoration(
+                                  color: scheme.primary.withValues(alpha: 0.78),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                point.term.length > 7
+                                    ? point.term.substring(2)
+                                    : point.term,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 9.5),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+        const SizedBox(height: 12),
+        // GPA What-if simulator
+        GlassCard(
+          enableBlur: controller.glassEffect,
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Text(
+                    'GPA 模拟算分器',
+                    style: TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                  const Spacer(),
+                  Text(
+                    '预测总 GPA：${projected.toStringAsFixed(2)}',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w900,
+                      color: scheme.primary,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Text('下学期学分 ${_simCredits.round()}'),
+                  Expanded(
+                    child: Slider(
+                      value: _simCredits,
+                      min: 4,
+                      max: 35,
+                      onChanged: (v) => setState(() => _simCredits = v),
+                    ),
+                  ),
+                ],
+              ),
+              Row(
+                children: [
+                  Text('目标绩点 ${_simGpa.toStringAsFixed(1)}'),
+                  Expanded(
+                    child: Slider(
+                      value: _simGpa,
+                      min: 1.0,
+                      max: 5.0,
+                      onChanged: (v) => setState(() => _simGpa = v),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (grades.isEmpty)
+          const Card(
+            child: Padding(
+              padding: EdgeInsets.all(22),
+              child: Center(
+                child: Text('点击上方「融合门户查成绩」，登录后打开「成绩查询」即可一键导入全部历年成绩并自动算绩点'),
+              ),
+            ),
+          )
+        else
+          for (final g in grades) ...[
+            Card(
+              child: ListTile(
+                title: Text(
+                  g.courseName,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: Text(
+                  [
+                    if (g.term.isNotEmpty) g.term,
+                    '${g.credit} 学分',
+                    '绩点 ${g.gpa.toStringAsFixed(2)}',
+                    if (g.courseType.isNotEmpty) g.courseType,
+                  ].join(' · '),
+                ),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      g.scoreText,
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w900,
+                        color: g.passed ? scheme.primary : scheme.error,
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                      onPressed: () => controller.deleteGrade(g.id),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
+      ],
+    );
+  }
+
+  Future<void> _importGradesFromJw(
+    BuildContext context,
+    AppController controller,
+  ) async {
+    final imported = await Navigator.push<List<GradeRecord>>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => const ZutJwWebViewScreen(mode: ZutPortalMode.grades),
+      ),
+    );
+    if (imported != null && imported.isNotEmpty) {
+      await controller.replaceGrades(imported);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('已成功导入 ${imported.length} 门成绩！')),
+        );
+      }
+    }
+  }
+
+  Future<void> _openManualGradeDialog(
+    BuildContext context,
+    AppController controller,
+  ) async {
+    final nameCtrl = TextEditingController();
+    final termCtrl = TextEditingController(text: '2026-2027-1');
+    final creditCtrl = TextEditingController(text: '3.0');
+    final scoreCtrl = TextEditingController(text: '88');
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('手动记录成绩'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: nameCtrl,
+              decoration: const InputDecoration(labelText: '课程名称 *'),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: termCtrl,
+              decoration: const InputDecoration(labelText: '学期'),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: creditCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: const InputDecoration(labelText: '学分'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: scoreCtrl,
+                    decoration: const InputDecoration(labelText: '成绩 (如88/优)'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              final name = nameCtrl.text.trim();
+              if (name.isEmpty) return;
+              final scoreText = scoreCtrl.text.trim();
+              final scoreNum = GradeParser.parseScoreNum(scoreText);
+              await controller.upsertGrade(
+                GradeRecord(
+                  id: 'gm_${DateTime.now().millisecondsSinceEpoch}',
+                  courseName: name,
+                  term: termCtrl.text.trim(),
+                  credit: double.tryParse(creditCtrl.text.trim()) ?? 2.0,
+                  scoreText: scoreText,
+                  scoreNum: scoreNum,
+                  gpa: GradeParser.scoreToGpa(scoreText, scoreNum),
+                ),
+              );
+              if (ctx.mounted) Navigator.pop(ctx);
+            },
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ==================== 1. EXAMS & TASKS ====================
+
+  Widget _buildExamsAndTasksTab(
+    BuildContext context,
+    AppController controller,
+  ) {
     final now = DateTime.now();
+    final scheme = Theme.of(context).colorScheme;
     final tasks = controller.tasks
         .where((t) => !_onlyExams || t.isExam)
         .toList()
       ..sort((a, b) {
         if (a.completed != b.completed) return a.completed ? 1 : -1;
-        final ad = a.dueAt ?? DateTime(2099);
-        final bd = b.dueAt ?? DateTime(2099);
-        return ad.compareTo(bd);
+        return (a.dueAt ?? DateTime(2099)).compareTo(b.dueAt ?? DateTime(2099));
       });
-
-    final examCount = controller.tasks
-        .where((t) => t.isExam && !t.completed)
-        .length;
-    final pendingCount = controller.tasks.where((t) => !t.completed).length;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 114),
       children: [
+        // Official ZUT Exam Schedule Card
+        GlassCard(
+          enableBlur: controller.glassEffect,
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.assignment_outlined, color: scheme.primary),
+                  const SizedBox(width: 8),
+                  Text(
+                    '中工官方考试安排 (${controller.exams.length})',
+                    style: const TextStyle(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const Spacer(),
+                  FilledButton.tonalIcon(
+                    style: FilledButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: () => _importExamsFromJw(context, controller),
+                    icon: const Icon(Icons.download_rounded, size: 16),
+                    label: const Text('教务导入'),
+                  ),
+                ],
+              ),
+              if (controller.exams.isEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
+                  '点击右上角「教务导入」，在融合门户打开「我的考试安排」即可一键同步考场教室与座位号。',
+                  style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                ),
+              ] else ...[
+                const SizedBox(height: 10),
+                for (final exam in controller.exams)
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      exam.courseName,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    subtitle: Text(
+                      '${exam.timeText}\n${exam.room}${exam.seatNo.isEmpty ? "" : " · 第 ${exam.seatNo} 座"}',
+                    ),
+                    isThreeLine: true,
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (exam.daysUntil(now) != null)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: scheme.errorContainer,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              _dueBadge(exam.daysUntil(now)!),
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                color: scheme.error,
+                              ),
+                            ),
+                          ),
+                        IconButton(
+                          icon: const Icon(Icons.close_rounded, size: 18),
+                          onPressed: () => controller.deleteExam(exam.id),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
         Row(
           children: [
             FilterChip(
-              label: Text('全部待办 ($pendingCount)'),
+              label: Text(
+                '全部待办 (${controller.tasks.where((t) => !t.completed).length})',
+              ),
               selected: !_onlyExams,
               onSelected: (_) => setState(() => _onlyExams = false),
             ),
             const SizedBox(width: 8),
             FilterChip(
-              label: Text('仅看考试 ($examCount)'),
+              label: const Text('仅看考试'),
               selected: _onlyExams,
               onSelected: (_) => setState(() => _onlyExams = true),
             ),
@@ -115,12 +580,12 @@ class _StudyScreenState extends State<StudyScreen> {
             ),
           ],
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
         if (tasks.isEmpty)
           const Card(
             child: Padding(
-              padding: EdgeInsets.all(24),
-              child: Center(child: Text('暂无待办，点右上角记录作业或考试倒计时吧~')),
+              padding: EdgeInsets.all(22),
+              child: Center(child: Text('暂无待办，点上方记录作业或考试倒计时吧~')),
             ),
           )
         else
@@ -160,9 +625,7 @@ class _StudyScreenState extends State<StudyScreen> {
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
-                            color: task.isExam
-                                ? Theme.of(context).colorScheme.error
-                                : Theme.of(context).colorScheme.primary,
+                            color: task.isExam ? scheme.error : scheme.primary,
                           ),
                         ),
                       ),
@@ -174,17 +637,39 @@ class _StudyScreenState extends State<StudyScreen> {
                 ),
               ),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
           ],
       ],
     );
   }
 
-  String _dueBadge(int days) {
-    if (days < 0) return '已过期 ${-days} 天';
-    if (days == 0) return '今天截止';
-    return '还剩 $days 天';
+  Future<void> _importExamsFromJw(
+    BuildContext context,
+    AppController controller,
+  ) async {
+    final imported = await Navigator.push<List<ExamItem>>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => const ZutJwWebViewScreen(mode: ZutPortalMode.exams),
+      ),
+    );
+    if (imported != null && imported.isNotEmpty) {
+      await controller.replaceExams(imported);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('已导入 ${imported.length} 场官方考试安排！')),
+        );
+      }
+    }
   }
+
+  String _dueBadge(int days) {
+    if (days < 0) return '已过 ${-days} 天';
+    if (days == 0) return '就是今天';
+    return '剩 $days 天';
+  }
+
+  // ==================== 2. CALENDAR ====================
 
   Widget _buildCalendarTab(BuildContext context, AppController controller) {
     final now = DateTime.now();
@@ -197,31 +682,43 @@ class _StudyScreenState extends State<StudyScreen> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 114),
       children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  activeTerm.name,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
+        GlassCard(
+          enableBlur: controller.glassEffect,
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      activeTerm.name,
+                      style: const TextStyle(
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
                   ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  '官方校历起止：${DateFormat('yyyy-MM-dd').format(activeTerm.startDate)} 至 ${DateFormat('yyyy-MM-dd').format(activeTerm.endDate)}（共 ${activeTerm.totalWeeks} 教学周）',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  '数据来源：中原工学院教务处 jwc.zut.edu.cn/fwxx/xl.htm',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ],
-            ),
+                  TextButton.icon(
+                    onPressed: () {
+                      Navigator.push<void>(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) =>
+                              const SemesterToolsScreen(initialTab: 1),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.swap_horiz_rounded, size: 16),
+                    label: const Text('调休管理'),
+                  ),
+                ],
+              ),
+              Text(
+                '官方校历起止：${DateFormat('yyyy-MM-dd').format(activeTerm.startDate)} 至 ${DateFormat('yyyy-MM-dd').format(activeTerm.endDate)}（共 ${activeTerm.totalWeeks} 教学周）',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 12),
@@ -287,6 +784,8 @@ class _StudyScreenState extends State<StudyScreen> {
     );
   }
 
+  // ==================== 3. FRIENDS ====================
+
   Widget _buildFriendsTab(BuildContext context, AppController controller) {
     final week = _friendWeek ?? controller.currentWeek;
     final selectedFriends = controller.friends
@@ -305,45 +804,44 @@ class _StudyScreenState extends State<StudyScreen> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 114),
       children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  '离线课表交换 · 找共同空课',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-                ),
-                const SizedBox(height: 6),
-                const Text(
-                  '全程本地计算，无需服务器。分享前可隐藏课程名与教室，仅暴露有课时间段。',
-                  style: TextStyle(fontSize: 12.5),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: FilledButton.icon(
-                        onPressed: () =>
-                            _openShareMyCodeDialog(context, controller),
-                        icon: const Icon(Icons.ios_share_rounded, size: 18),
-                        label: const Text('生成我的口令'),
-                      ),
+        GlassCard(
+          enableBlur: controller.glassEffect,
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                '离线课表交换 · 找共同空课',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                '全程本地计算，无需服务器。分享前可隐藏课程名与教室，仅暴露有课时间段。',
+                style: TextStyle(fontSize: 12.5),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: () =>
+                          _openShareMyCodeDialog(context, controller),
+                      icon: const Icon(Icons.ios_share_rounded, size: 18),
+                      label: const Text('生成我的口令'),
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () =>
-                            _openImportFriendDialog(context, controller),
-                        icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
-                        label: const Text('导入好友口令'),
-                      ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () =>
+                          _openImportFriendDialog(context, controller),
+                      icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
+                      label: const Text('导入好友口令'),
                     ),
-                  ],
-                ),
-              ],
-            ),
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 12),
@@ -527,9 +1025,7 @@ class _StudyScreenState extends State<StudyScreen> {
         content: TextField(
           controller: ctrl,
           maxLines: 5,
-          decoration: const InputDecoration(
-            hintText: '粘贴好友发来的 ZUT1:... 口令',
-          ),
+          decoration: const InputDecoration(hintText: '粘贴好友发来的 ZUT1:... 口令'),
         ),
         actions: [
           TextButton(
@@ -545,9 +1041,9 @@ class _StudyScreenState extends State<StudyScreen> {
                 if (ctx.mounted) Navigator.pop(ctx);
               } catch (e) {
                 if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('口令无效：$e')),
-                  );
+                  ScaffoldMessenger.of(
+                    context,
+                  ).showSnackBar(SnackBar(content: Text('口令无效：$e')));
                 }
               }
             },
@@ -600,7 +1096,9 @@ class _StudyScreenState extends State<StudyScreen> {
                 ),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: Text('截止 / 考试日期：${DateFormat('yyyy-MM-dd').format(dueDate)}'),
+                  title: Text(
+                    '截止 / 考试日期：${DateFormat('yyyy-MM-dd').format(dueDate)}',
+                  ),
                   trailing: const Icon(Icons.calendar_month_rounded),
                   onTap: () async {
                     final picked = await showDatePicker(

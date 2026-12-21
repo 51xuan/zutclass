@@ -10,6 +10,7 @@ import '../../data/zut_jw_webview.dart';
 import '../../theme/app_theme.dart';
 import '../widgets/glass_card.dart';
 import 'schedule_poster_sheet.dart';
+import 'semester_stats_screen.dart';
 
 class _SlotGroup {
   const _SlotGroup({
@@ -167,6 +168,21 @@ class _WeekScheduleScreenState extends State<WeekScheduleScreen> {
                     onSelected: (value) {
                       if (value == 'poster') {
                         _openPosterSheet(context, controller);
+                      } else if (value == 'tools') {
+                        Navigator.push<void>(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const SemesterToolsScreen(),
+                          ),
+                        );
+                      } else if (value == 'swaps') {
+                        Navigator.push<void>(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) =>
+                                const SemesterToolsScreen(initialTab: 1),
+                          ),
+                        );
                       } else if (value == 'add') {
                         _openCourseEditor(context, controller);
                       } else if (value == 'paste') {
@@ -176,6 +192,14 @@ class _WeekScheduleScreenState extends State<WeekScheduleScreen> {
                       }
                     },
                     itemBuilder: (_) => const [
+                      PopupMenuItem(
+                        value: 'tools',
+                        child: Text('学期统计与多学期存档'),
+                      ),
+                      PopupMenuItem(
+                        value: 'swaps',
+                        child: Text('法定调休与补课管理'),
+                      ),
                       PopupMenuItem(
                         value: 'poster',
                         child: Text('生成高清锁屏 / 周课表图'),

@@ -1,6 +1,7 @@
 package cn.edu.zut.zutclass
 
 import android.content.ContentValues
+import android.content.Intent
 import android.media.MediaScannerConnection
 import android.os.Build
 import android.os.Environment
@@ -30,6 +31,25 @@ class MainActivity : FlutterActivity() {
                     result.success(saved)
                 } catch (e: Throwable) {
                     result.error("SAVE_ERROR", e.message ?: "Failed to save image", null)
+                }
+            } else {
+                result.notImplemented()
+            }
+        }
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "cn.edu.zut.zutclass/apps",
+        ).setMethodCallHandler { call, result ->
+            if (call.method == "launchApp") {
+                val pkg = call.argument<String>("packageName") ?: ""
+                val intent = packageManager.getLaunchIntentForPackage(pkg)
+                if (intent != null) {
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    startActivity(intent)
+                    result.success(true)
+                } else {
+                    result.success(false)
                 }
             } else {
                 result.notImplemented()

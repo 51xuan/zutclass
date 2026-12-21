@@ -90,6 +90,9 @@
     </application>
 
     <queries>
+        <package android:name="com.cainiao.wireless"/>
+        <package android:name="com.xunmeng.pinduoduo"/>
+        <package android:name="com.taobao.taobao"/>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>

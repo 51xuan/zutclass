@@ -10,6 +10,7 @@ import '../../core/models/zut_calendar.dart';
 import '../../core/state/app_controller.dart';
 import '../../theme/app_theme.dart';
 import '../widgets/glass_card.dart';
+import 'global_search_sheet.dart';
 
 class TodayScreen extends StatefulWidget {
   const TodayScreen({
@@ -56,18 +57,11 @@ class _TodayScreenState extends State<TodayScreen> {
   Widget build(BuildContext context) {
     final controller = context.watch<AppController>();
     final week = controller.currentWeek;
-    final todayCourses = ScheduleAnalyzer.coursesForDay(
-      controller.courses,
-      week,
-      _now.weekday,
-    );
+    final todayResolved = controller.resolveDayCourses(_now);
+    final todayCourses = todayResolved.courses;
+    final todayAdjustment = todayResolved.adjustment;
     final tomorrow = _now.add(const Duration(days: 1));
-    final tomorrowWeek = tomorrow.weekday == 1 ? week + 1 : week;
-    final tomorrowCourses = ScheduleAnalyzer.coursesForDay(
-      controller.courses,
-      tomorrowWeek,
-      tomorrow.weekday,
-    );
+    final tomorrowCourses = controller.resolveDayCourses(tomorrow).courses;
     final status = ScheduleAnalyzer.evaluate(
       todayCourses: todayCourses,
       bells: controller.bells,
@@ -96,6 +90,36 @@ class _TodayScreenState extends State<TodayScreen> {
             padding: const EdgeInsets.fromLTRB(18, 12, 18, 104),
             children: [
               _buildCleanHeader(context, controller, week),
+              if (todayAdjustment != null) ...[
+                const SizedBox(height: 10),
+                GlassCard(
+                  enableBlur: controller.glassEffect,
+                  radius: 14,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.swap_horiz_rounded,
+                        size: 16,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '今日已启用调休规则：${todayAdjustment.summary}',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: 18),
               _buildHeroRingCard(
                 context,
@@ -246,6 +270,19 @@ class _TodayScreenState extends State<TodayScreen> {
             ],
           ),
         ),
+        GlassCard(
+          enableBlur: controller.glassEffect,
+          radius: 16,
+          padding: const EdgeInsets.all(9),
+          onTap: () {
+            Navigator.push<void>(
+              context,
+              MaterialPageRoute(builder: (_) => const GlobalSearchScreen()),
+            );
+          },
+          child: Icon(Icons.search_rounded, size: 19, color: scheme.primary),
+        ),
+        const SizedBox(width: 8),
         GlassCard(
           enableBlur: controller.glassEffect,
           radius: 18,

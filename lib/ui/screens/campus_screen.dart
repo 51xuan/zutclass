@@ -1,14 +1,17 @@
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import 'package:provider/provider.dart';
 
 import '../../core/models/course.dart';
 import '../../core/models/electricity_model.dart';
+import '../../core/models/pickup_model.dart';
 import '../../core/state/app_controller.dart';
 import '../../data/zut_campus_data.dart';
 import '../../data/zut_jw_webview.dart';
+import '../widgets/glass_card.dart';
 
 class CampusScreen extends StatefulWidget {
   const CampusScreen({
@@ -53,26 +56,35 @@ class _CampusScreenState extends State<CampusScreen> {
       ),
       body: Column(
         children: [
-          Padding(
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-            child: SegmentedButton<int>(
-              showSelectedIcon: false,
-              segments: const [
-                ButtonSegment(value: 0, label: Text('宿舍电量')),
-                ButtonSegment(value: 1, label: Text('空教室')),
-                ButtonSegment(value: 2, label: Text('地图 / 班车')),
+            child: Row(
+              children: [
+                for (final item in const [
+                  (0, '宿舍电量'),
+                  (1, '快递取件'),
+                  (2, '空教室'),
+                  (3, '地图 / 班车'),
+                ]) ...[
+                  ChoiceChip(
+                    label: Text(item.$2),
+                    selected: _subTab == item.$1,
+                    onSelected: (_) {
+                      setState(() => _subTab = item.$1);
+                      widget.onSubTabChanged?.call(item.$1);
+                    },
+                  ),
+                  const SizedBox(width: 8),
+                ],
               ],
-              selected: {_subTab},
-              onSelectionChanged: (s) {
-                setState(() => _subTab = s.first);
-                widget.onSubTabChanged?.call(s.first);
-              },
             ),
           ),
           Expanded(
             child: switch (_subTab) {
               0 => _buildElectricityTab(context, controller),
-              1 => _buildClassroomsTab(context, controller),
+              1 => _buildPickupTab(context, controller),
+              2 => _buildClassroomsTab(context, controller),
               _ => _buildMapAndBusTab(context, controller),
             },
           ),
@@ -337,6 +349,242 @@ class _CampusScreenState extends State<CampusScreen> {
           ),
         ),
       ],
+    );
+  }
+
+  static const _appsChannel = MethodChannel('cn.edu.zut.zutclass/apps');
+
+  Future<void> _launchThirdPartyApp(
+    BuildContext context, {
+    required String packageName,
+    required String label,
+  }) async {
+    try {
+      final ok =
+          await _appsChannel.invokeMethod<bool>('launchApp', {
+            'packageName': packageName,
+          }) ??
+          false;
+      if (!ok && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('未检测到已安装的「$label」，请先安装对应 App')),
+        );
+      }
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('暂无法唤起「$label」')));
+      }
+    }
+  }
+
+  Widget _buildPickupTab(BuildContext context, AppController controller) {
+    final pending = controller.pickups.where((p) => !p.pickedUp).toList();
+    final done = controller.pickups.where((p) => p.pickedUp).toList();
+    final scheme = Theme.of(context).colorScheme;
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 114),
+      children: [
+        GlassCard(
+          enableBlur: controller.glassEffect,
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                '快捷打开取件身份码 / 查快递',
+                style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.tonal(
+                      onPressed: () => _launchThirdPartyApp(
+                        context,
+                        packageName: 'com.cainiao.wireless',
+                        label: '菜鸟',
+                      ),
+                      child: const Text('菜鸟'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FilledButton.tonal(
+                      onPressed: () => _launchThirdPartyApp(
+                        context,
+                        packageName: 'com.xunmeng.pinduoduo',
+                        label: '拼多多',
+                      ),
+                      child: const Text('拼多多'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FilledButton.tonal(
+                      onPressed: () => _launchThirdPartyApp(
+                        context,
+                        packageName: 'com.taobao.taobao',
+                        label: '淘宝',
+                      ),
+                      child: const Text('淘宝'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: () => _openAddPickupDialog(context, controller),
+                  icon: const Icon(Icons.content_paste_go_rounded, size: 18),
+                  label: const Text('粘贴快递短信自动提取取件码'),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        Text(
+          '待取快递 (${pending.length})',
+          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+        ),
+        const SizedBox(height: 8),
+        if (pending.isEmpty)
+          const Card(
+            child: Padding(
+              padding: EdgeInsets.all(20),
+              child: Center(child: Text('暂无待取快递，复制取件短信点上方按钮即可自动识别')),
+            ),
+          )
+        else
+          for (final item in pending) ...[
+            Card(
+              child: ListTile(
+                leading: Checkbox(
+                  value: item.pickedUp,
+                  onChanged: (_) => controller.togglePickup(item.id),
+                ),
+                title: Text(
+                  item.code,
+                  style: TextStyle(
+                    fontSize: 19,
+                    fontWeight: FontWeight.w900,
+                    color: scheme.primary,
+                    letterSpacing: 0.5,
+                  ),
+                ),
+                subtitle: Text(
+                  '${item.station}${item.courier.isEmpty ? "" : " · ${item.courier}"}',
+                ),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: '复制取件码',
+                      icon: const Icon(Icons.copy_rounded, size: 18),
+                      onPressed: () async {
+                        await Clipboard.setData(ClipboardData(text: item.code));
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('已复制取件码 ${item.code}')),
+                          );
+                        }
+                      },
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                      onPressed: () => controller.deletePickup(item.id),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
+        if (done.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Text(
+            '已取件 (${done.length})',
+            style: TextStyle(
+              fontWeight: FontWeight.w700,
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 6),
+          for (final item in done.take(10))
+            Card(
+              child: ListTile(
+                dense: true,
+                leading: Checkbox(
+                  value: item.pickedUp,
+                  onChanged: (_) => controller.togglePickup(item.id),
+                ),
+                title: Text(
+                  item.code,
+                  style: const TextStyle(
+                    decoration: TextDecoration.lineThrough,
+                  ),
+                ),
+                subtitle: Text(item.station),
+                trailing: IconButton(
+                  icon: const Icon(Icons.close_rounded, size: 18),
+                  onPressed: () => controller.deletePickup(item.id),
+                ),
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+
+  Future<void> _openAddPickupDialog(
+    BuildContext context,
+    AppController controller,
+  ) async {
+    final smsCtrl = TextEditingController();
+    final clip = await Clipboard.getData(Clipboard.kTextPlain);
+    if (clip?.text != null && clip!.text!.trim().isNotEmpty) {
+      smsCtrl.text = clip.text!.trim();
+    }
+    if (!context.mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('识别快递取件码'),
+        content: TextField(
+          controller: smsCtrl,
+          maxLines: 4,
+          decoration: const InputDecoration(
+            hintText: '粘贴完整取件短信（如：【菜鸟驿站】您的顺丰包裹已到龙湖南苑驿站，请凭取件码 12-3-4567 领取）',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              final raw = smsCtrl.text.trim();
+              if (raw.isEmpty) return;
+              final parsed = PickupSmsParser.parse(raw);
+              await controller.addPickup(parsed);
+              if (ctx.mounted) {
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('已收纳：${parsed.code}（${parsed.station}）'),
+                  ),
+                );
+              }
+            },
+            child: const Text('识别并收纳'),
+          ),
+        ],
+      ),
     );
   }
 

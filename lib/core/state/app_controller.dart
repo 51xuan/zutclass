@@ -8,7 +8,12 @@ import '../../data/zut_weather_service.dart';
 import '../../theme/app_theme.dart';
 import '../models/course.dart';
 import '../models/electricity_model.dart';
+import '../models/exam_model.dart';
 import '../models/friend_schedule.dart';
+import '../models/grade_model.dart';
+import '../models/pickup_model.dart';
+import '../models/schedule_adjustment.dart';
+import '../models/semester_stats.dart';
 import '../models/task_model.dart';
 import '../models/zut_calendar.dart';
 import '../widgets/widget_bridge.dart';
@@ -27,6 +32,11 @@ class AppController extends ChangeNotifier {
   static const _kTasks = 'zut_tasks';
   static const _kFriends = 'zut_friends';
   static const _kCustomEvents = 'zut_custom_events';
+  static const _kGrades = 'zut_grades';
+  static const _kExams = 'zut_exams';
+  static const _kAdjustments = 'zut_adjustments';
+  static const _kPickups = 'zut_pickups';
+  static const _kArchives = 'zut_archives';
   static const _kWallpaperPath = 'zut_wallpaper_path';
   static const _kWallpaperOpacity = 'zut_wallpaper_opacity';
   static const _kWallpaperBlur = 'zut_wallpaper_blur';
@@ -78,6 +88,21 @@ class AppController extends ChangeNotifier {
 
   List<ZutCalendarEvent> _customEvents = const [];
   List<ZutCalendarEvent> get customEvents => List.unmodifiable(_customEvents);
+
+  List<GradeRecord> _grades = const [];
+  List<GradeRecord> get grades => List.unmodifiable(_grades);
+
+  List<ExamItem> _exams = const [];
+  List<ExamItem> get exams => List.unmodifiable(_exams);
+
+  List<ScheduleAdjustment> _adjustments = const [];
+  List<ScheduleAdjustment> get adjustments => List.unmodifiable(_adjustments);
+
+  List<PickupItem> _pickups = const [];
+  List<PickupItem> get pickups => List.unmodifiable(_pickups);
+
+  List<SemesterArchive> _archives = const [];
+  List<SemesterArchive> get archives => List.unmodifiable(_archives);
 
   String? _wallpaperPath;
   String? get wallpaperPath => _wallpaperPath;
@@ -186,6 +211,14 @@ class AppController extends ChangeNotifier {
       p.getString(_kCustomEvents),
       ZutCalendarEvent.fromJson,
     );
+    _grades = _readList(p.getString(_kGrades), GradeRecord.fromJson);
+    _exams = _readList(p.getString(_kExams), ExamItem.fromJson);
+    _adjustments = _readList(
+      p.getString(_kAdjustments),
+      ScheduleAdjustment.fromJson,
+    );
+    _pickups = _readList(p.getString(_kPickups), PickupItem.fromJson);
+    _archives = _readList(p.getString(_kArchives), SemesterArchive.fromJson);
 
     final elecRaw = p.getString(_kElectricity);
     if (elecRaw != null) {
@@ -381,6 +414,26 @@ class AppController extends ChangeNotifier {
     await p.setString(
       _kCustomEvents,
       jsonEncode(_customEvents.map((e) => e.toJson()).toList()),
+    );
+    await p.setString(
+      _kGrades,
+      jsonEncode(_grades.map((e) => e.toJson()).toList()),
+    );
+    await p.setString(
+      _kExams,
+      jsonEncode(_exams.map((e) => e.toJson()).toList()),
+    );
+    await p.setString(
+      _kAdjustments,
+      jsonEncode(_adjustments.map((e) => e.toJson()).toList()),
+    );
+    await p.setString(
+      _kPickups,
+      jsonEncode(_pickups.map((e) => e.toJson()).toList()),
+    );
+    await p.setString(
+      _kArchives,
+      jsonEncode(_archives.map((e) => e.toJson()).toList()),
     );
     if (_wallpaperPath == null) {
       await p.remove(_kWallpaperPath);
@@ -664,6 +717,140 @@ class AppController extends ChangeNotifier {
     await _persistAll();
   }
 
+  // --- Grades & GPA ---
+
+  Future<void> replaceGrades(List<GradeRecord> next) async {
+    _grades = List<GradeRecord>.from(next);
+    notifyListeners();
+    await _persistAll();
+  }
+
+  Future<void> upsertGrade(GradeRecord record) async {
+    final idx = _grades.indexWhere((g) => g.id == record.id);
+    if (idx >= 0) {
+      final copy = List<GradeRecord>.from(_grades);
+      copy[idx] = record;
+      _grades = copy;
+    } else {
+      _grades = [record, ..._grades];
+    }
+    notifyListeners();
+    await _persistAll();
+  }
+
+  Future<void> deleteGrade(String id) async {
+    _grades = _grades.where((g) => g.id != id).toList();
+    notifyListeners();
+    await _persistAll();
+  }
+
+  // --- Official Exams ---
+
+  Future<void> replaceExams(List<ExamItem> next) async {
+    _exams = List<ExamItem>.from(next);
+    notifyListeners();
+    await _persistAll();
+  }
+
+  Future<void> upsertExam(ExamItem exam) async {
+    final idx = _exams.indexWhere((e) => e.id == exam.id);
+    if (idx >= 0) {
+      final copy = List<ExamItem>.from(_exams);
+      copy[idx] = exam;
+      _exams = copy;
+    } else {
+      _exams = [..._exams, exam];
+    }
+    notifyListeners();
+    await _persistAll();
+  }
+
+  Future<void> deleteExam(String id) async {
+    _exams = _exams.where((e) => e.id != id).toList();
+    notifyListeners();
+    await _persistAll();
+  }
+
+  // --- Statutory Holiday Swaps & Makeup Days ---
+
+  AdjustedDayResult resolveDayCourses(DateTime date) {
+    return ScheduleAdjustmentResolver.resolve(
+      allCourses: _courses,
+      semesterStart: _semesterStart,
+      date: date,
+      adjustments: _adjustments,
+    );
+  }
+
+  Future<void> upsertAdjustment(ScheduleAdjustment adj) async {
+    final copy = _adjustments.where((a) => a.dateKey != adj.dateKey).toList()
+      ..add(adj)
+      ..sort((a, b) => a.dateKey.compareTo(b.dateKey));
+    _adjustments = copy;
+    notifyListeners();
+    await _persistAll();
+    await _syncWidgets();
+  }
+
+  Future<void> deleteAdjustment(String dateKey) async {
+    _adjustments = _adjustments.where((a) => a.dateKey != dateKey).toList();
+    notifyListeners();
+    await _persistAll();
+    await _syncWidgets();
+  }
+
+  // --- Express Pickup Codes ---
+
+  Future<void> addPickup(PickupItem item) async {
+    _pickups = [item, ..._pickups];
+    notifyListeners();
+    await _persistAll();
+  }
+
+  Future<void> togglePickup(String id) async {
+    _pickups = [
+      for (final p in _pickups)
+        p.id == id ? p.copyWith(pickedUp: !p.pickedUp) : p,
+    ];
+    notifyListeners();
+    await _persistAll();
+  }
+
+  Future<void> deletePickup(String id) async {
+    _pickups = _pickups.where((p) => p.id != id).toList();
+    notifyListeners();
+    await _persistAll();
+  }
+
+  // --- Multi-Semester Archives ---
+
+  Future<void> saveCurrentArchive(String name) async {
+    final archive = SemesterArchive(
+      id: 'arc_${DateTime.now().millisecondsSinceEpoch}',
+      name: name.trim().isEmpty ? '未命名学期' : name.trim(),
+      semesterStart: _semesterStart,
+      courses: List<Course>.from(_courses),
+      savedAt: DateTime.now(),
+    );
+    _archives = [archive, ..._archives];
+    notifyListeners();
+    await _persistAll();
+  }
+
+  Future<void> loadArchive(SemesterArchive archive) async {
+    _semesterStart = archive.semesterStart;
+    _courses = List<Course>.from(archive.courses);
+    notifyListeners();
+    await _persistAll();
+    await _syncWidgets();
+  }
+
+  Future<void> deleteArchive(String id) async {
+    _archives = _archives.where((a) => a.id != id).toList();
+    notifyListeners();
+    await _persistAll();
+  }
+
   // --- Backup & Restore ---
 
   String exportBackupJson() {
@@ -680,6 +867,11 @@ class AppController extends ChangeNotifier {
       'tasks': _tasks.map((e) => e.toJson()).toList(),
       'friends': _friends.map((e) => e.toJson()).toList(),
       'customEvents': _customEvents.map((e) => e.toJson()).toList(),
+      'grades': _grades.map((e) => e.toJson()).toList(),
+      'exams': _exams.map((e) => e.toJson()).toList(),
+      'adjustments': _adjustments.map((e) => e.toJson()).toList(),
+      'pickups': _pickups.map((e) => e.toJson()).toList(),
+      'archives': _archives.map((e) => e.toJson()).toList(),
     });
   }
 
@@ -728,6 +920,36 @@ class AppController extends ChangeNotifier {
       _customEvents = (map['customEvents'] as List)
           .whereType<Map>()
           .map((e) => ZutCalendarEvent.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    }
+    if (map['grades'] is List) {
+      _grades = (map['grades'] as List)
+          .whereType<Map>()
+          .map((e) => GradeRecord.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    }
+    if (map['exams'] is List) {
+      _exams = (map['exams'] as List)
+          .whereType<Map>()
+          .map((e) => ExamItem.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    }
+    if (map['adjustments'] is List) {
+      _adjustments = (map['adjustments'] as List)
+          .whereType<Map>()
+          .map((e) => ScheduleAdjustment.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    }
+    if (map['pickups'] is List) {
+      _pickups = (map['pickups'] as List)
+          .whereType<Map>()
+          .map((e) => PickupItem.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    }
+    if (map['archives'] is List) {
+      _archives = (map['archives'] as List)
+          .whereType<Map>()
+          .map((e) => SemesterArchive.fromJson(Map<String, dynamic>.from(e)))
           .toList();
     }
     notifyListeners();
