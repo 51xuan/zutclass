@@ -31,7 +31,7 @@ class ZutJwWebViewScreen extends StatefulWidget {
 }
 
 class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
-  static const _buildTag = 'v2.0.0';
+  static const _buildTag = 'v2.1.0';
 
   late final WebViewController _controller;
   _ZutChannel _channel = _ZutChannel.portal;

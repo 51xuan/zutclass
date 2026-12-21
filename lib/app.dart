@@ -48,8 +48,8 @@ class _MainShellState extends State<MainShell> {
     (label: '今日', icon: Icons.wb_sunny_outlined, active: Icons.wb_sunny_rounded),
     (
       label: '课表',
-      icon: Icons.calendar_view_week_outlined,
-      active: Icons.calendar_view_week_rounded,
+      icon: Icons.grid_view_outlined,
+      active: Icons.grid_view_rounded,
     ),
     (
       label: '学习',
@@ -79,7 +79,6 @@ class _MainShellState extends State<MainShell> {
   Widget build(BuildContext context) {
     final controller = context.watch<AppController>();
     final brightness = Theme.of(context).brightness;
-    final spec = controller.palette.resolve(brightness);
     final width = MediaQuery.sizeOf(context).width;
     final wide = width >= 840;
     final wallpaper = controller.wallpaperPath;
@@ -102,10 +101,9 @@ class _MainShellState extends State<MainShell> {
     return Stack(
       children: [
         Positioned.fill(
-          child: AmbientBackdrop(
-            paper: spec.paper,
-            glowA: spec.glowA,
-            glowB: spec.glowB,
+          child: ZutBackdropCanvas(
+            preset: controller.backdropPreset,
+            brightness: brightness,
           ),
         ),
         if (hasWallpaper)
@@ -158,38 +156,41 @@ class _MainShellState extends State<MainShell> {
           ),
           bottomNavigationBar: wide
               ? null
-              : _buildFrostedPillBar(context, controller),
+              : _buildSlimGlassDock(context, controller),
         ),
       ],
     );
   }
 
-  Widget _buildFrostedPillBar(BuildContext context, AppController controller) {
+  Widget _buildSlimGlassDock(BuildContext context, AppController controller) {
     final scheme = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final useBlur = controller.glassEffect;
 
     Widget bar = Container(
+      height: 58,
       decoration: BoxDecoration(
-        color: (isDark ? const Color(0xFF171C21) : Colors.white).withValues(
-          alpha: useBlur ? (isDark ? 0.72 : 0.80) : 0.96,
+        color: (isDark ? const Color(0xFF141A24) : Colors.white).withValues(
+          alpha: useBlur ? (isDark ? 0.80 : 0.88) : 0.98,
         ),
-        borderRadius: BorderRadius.circular(30),
+        borderRadius: BorderRadius.circular(29),
         border: Border.all(
-          color: (isDark ? Colors.white : Colors.black).withValues(
-            alpha: isDark ? 0.12 : 0.06,
+          color: (isDark ? Colors.white : Colors.white).withValues(
+            alpha: isDark ? 0.10 : 0.95,
           ),
-          width: 0.9,
+          width: 1.0,
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.34 : 0.08),
+            color: (isDark ? Colors.black : const Color(0xFF3A527A)).withValues(
+              alpha: isDark ? 0.36 : 0.11,
+            ),
             blurRadius: 24,
             offset: const Offset(0, 8),
           ),
         ],
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10),
       child: Row(
         children: [
           for (var i = 0; i < _tabs.length; i++)
@@ -197,41 +198,45 @@ class _MainShellState extends State<MainShell> {
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: () => setState(() => _index = i),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 220),
-                  curve: Curves.easeOutCubic,
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  decoration: BoxDecoration(
-                    color: _index == i
-                        ? scheme.primary.withValues(alpha: isDark ? 0.24 : 0.13)
-                        : Colors.transparent,
-                    borderRadius: BorderRadius.circular(22),
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    AnimatedScale(
+                      scale: _index == i ? 1.12 : 1.0,
+                      duration: const Duration(milliseconds: 180),
+                      curve: Curves.easeOutBack,
+                      child: Icon(
                         _index == i ? _tabs[i].active : _tabs[i].icon,
                         size: 21,
                         color: _index == i
                             ? scheme.primary
-                            : scheme.onSurfaceVariant,
+                            : scheme.onSurfaceVariant.withValues(alpha: 0.72),
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        _tabs[i].label,
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: _index == i
-                              ? FontWeight.w800
-                              : FontWeight.w500,
-                          color: _index == i
-                              ? scheme.primary
-                              : scheme.onSurfaceVariant,
-                        ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      _tabs[i].label,
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: _index == i
+                            ? FontWeight.w800
+                            : FontWeight.w500,
+                        color: _index == i
+                            ? scheme.primary
+                            : scheme.onSurfaceVariant.withValues(alpha: 0.72),
                       ),
-                    ],
-                  ),
+                    ),
+                    const SizedBox(height: 2),
+                    AnimatedContainer(
+                      duration: const Duration(milliseconds: 200),
+                      width: _index == i ? 14 : 0,
+                      height: 2.5,
+                      decoration: BoxDecoration(
+                        color: scheme.primary,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -241,7 +246,7 @@ class _MainShellState extends State<MainShell> {
 
     if (useBlur) {
       bar = ClipRRect(
-        borderRadius: BorderRadius.circular(30),
+        borderRadius: BorderRadius.circular(29),
         child: BackdropFilter(
           filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
           child: bar,
@@ -251,7 +256,7 @@ class _MainShellState extends State<MainShell> {
 
     return SafeArea(
       top: false,
-      minimum: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      minimum: const EdgeInsets.fromLTRB(22, 0, 22, 12),
       child: bar,
     );
   }

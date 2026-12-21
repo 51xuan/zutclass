@@ -8,6 +8,7 @@ import '../../core/state/app_controller.dart';
 import '../../data/zut_jw_parser.dart';
 import '../../data/zut_jw_webview.dart';
 import '../../theme/app_theme.dart';
+import '../widgets/glass_card.dart';
 import 'schedule_poster_sheet.dart';
 
 class _SlotGroup {
@@ -74,115 +75,151 @@ class _WeekScheduleScreenState extends State<WeekScheduleScreen> {
     final controller = context.watch<AppController>();
     final currentWeek = controller.currentWeek.clamp(1, _maxWeeks);
     final scheme = Theme.of(context).colorScheme;
+    final weekStart = ZutAcademicCalendar.dateForWeekDay(
+      controller.semesterStart,
+      _selectedWeek,
+      1,
+    );
 
     return Scaffold(
       backgroundColor: Colors.transparent,
-      appBar: AppBar(
-        titleSpacing: 16,
-        title: GestureDetector(
-          onTap: () => _pickWeek(context, _selectedWeek, currentWeek),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                '第 $_selectedWeek 周',
-                style: const TextStyle(
-                  fontSize: 21,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: -0.4,
-                ),
-              ),
-              const SizedBox(width: 2),
-              Icon(
-                Icons.keyboard_arrow_down_rounded,
-                size: 20,
-                color: scheme.onSurfaceVariant,
-              ),
-              if (_selectedWeek != currentWeek)
-                Padding(
-                  padding: const EdgeInsets.only(left: 6),
-                  child: GestureDetector(
-                    onTap: () => _jumpToWeek(currentWeek),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 9,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: scheme.primary.withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: Text(
-                        '回本周',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
-                          color: scheme.primary,
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            // Minimalist Sleepy/iOS custom header (zero crowded AppBar!)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 12, 8),
+              child: Row(
+                children: [
+                  GestureDetector(
+                    onTap: () => _pickWeek(context, _selectedWeek, currentWeek),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '第 $_selectedWeek 周',
+                              style: const TextStyle(
+                                fontSize: 24,
+                                fontWeight: FontWeight.w900,
+                                letterSpacing: -0.5,
+                              ),
+                            ),
+                            const SizedBox(width: 2),
+                            Icon(
+                              Icons.keyboard_arrow_down_rounded,
+                              size: 20,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ],
                         ),
-                      ),
+                        Row(
+                          children: [
+                            Text(
+                              '${weekStart.month}月 · ${controller.campus.label}',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                            if (_selectedWeek != currentWeek) ...[
+                              const SizedBox(width: 8),
+                              GestureDetector(
+                                onTap: () => _jumpToWeek(currentWeek),
+                                child: Text(
+                                  '回第$currentWeek周',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: scheme.primary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ],
                     ),
                   ),
-                ),
-            ],
-          ),
-        ),
-        actions: [
-          IconButton(
-            tooltip: '中工教务导入',
-            icon: const Icon(Icons.school_outlined),
-            onPressed: () => _openJwImport(context, controller),
-          ),
-          IconButton(
-            tooltip: '外观与网格微调',
-            icon: const Icon(Icons.palette_outlined),
-            onPressed: () => _openAppearanceSheet(context, controller),
-          ),
-          IconButton(
-            tooltip: '生成周课表 / 锁屏壁纸图',
-            icon: const Icon(Icons.wallpaper_outlined),
-            onPressed: () => _openPosterSheet(context, controller),
-          ),
-          PopupMenuButton<String>(
-            tooltip: '更多操作',
-            onSelected: (value) {
-              if (value == 'add') {
-                _openCourseEditor(context, controller);
-              } else if (value == 'paste') {
-                _openPasteImportDialog(context, controller);
-              } else if (value == 'ics') {
-                _exportIcsDialog(context, controller);
-              }
-            },
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'add', child: Text('手动添加课程')),
-              PopupMenuItem(
-                value: 'paste',
-                child: Text('粘贴导入 (WakeUp CSV / 金智 JSON)'),
+                  const Spacer(),
+                  _HeaderPillButton(
+                    icon: Icons.download_rounded,
+                    label: '导入',
+                    onTap: () => _openJwImport(context, controller),
+                  ),
+                  const SizedBox(width: 8),
+                  _HeaderPillButton(
+                    icon: Icons.auto_awesome_outlined,
+                    label: '美化',
+                    onTap: () => _openAppearanceSheet(context, controller),
+                  ),
+                  const SizedBox(width: 4),
+                  PopupMenuButton<String>(
+                    tooltip: '更多',
+                    icon: Icon(
+                      Icons.more_horiz_rounded,
+                      color: scheme.onSurface,
+                    ),
+                    onSelected: (value) {
+                      if (value == 'poster') {
+                        _openPosterSheet(context, controller);
+                      } else if (value == 'add') {
+                        _openCourseEditor(context, controller);
+                      } else if (value == 'paste') {
+                        _openPasteImportDialog(context, controller);
+                      } else if (value == 'ics') {
+                        _exportIcsDialog(context, controller);
+                      }
+                    },
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(
+                        value: 'poster',
+                        child: Text('生成高清锁屏 / 周课表图'),
+                      ),
+                      PopupMenuItem(value: 'add', child: Text('手动添加课程')),
+                      PopupMenuItem(
+                        value: 'paste',
+                        child: Text('粘贴导入 (WakeUp CSV / JSON)'),
+                      ),
+                      PopupMenuItem(
+                        value: 'ics',
+                        child: Text('导出学期日历 (.ics)'),
+                      ),
+                    ],
+                  ),
+                ],
               ),
-              PopupMenuItem(value: 'ics', child: Text('导出学期日历 (.ics)')),
-            ],
-          ),
-        ],
-      ),
-      body: PageView.builder(
-        controller: _pageController,
-        itemCount: _maxWeeks,
-        onPageChanged: (index) => setState(() => _selectedWeek = index + 1),
-        itemBuilder: (context, index) {
-          final week = index + 1;
-          return _WeekGridPage(
-            week: week,
-            currentWeek: currentWeek,
-            controller: controller,
-            onTapGroup: (group) => _handleGroupTap(context, controller, group),
-            onTapEmptyCell: (day, section) => _openCourseEditor(
-              context,
-              controller,
-              presetDay: day,
-              presetSection: section,
             ),
-          );
-        },
+            Expanded(
+              child: PageView.builder(
+                controller: _pageController,
+                itemCount: _maxWeeks,
+                onPageChanged: (index) =>
+                    setState(() => _selectedWeek = index + 1),
+                itemBuilder: (context, index) {
+                  final week = index + 1;
+                  return _WeekGridPage(
+                    week: week,
+                    currentWeek: currentWeek,
+                    controller: controller,
+                    onTapGroup: (group) =>
+                        _handleGroupTap(context, controller, group),
+                    onTapEmptyCell: (day, section) => _openCourseEditor(
+                      context,
+                      controller,
+                      presetDay: day,
+                      presetSection: section,
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -274,22 +311,56 @@ class _WeekScheduleScreenState extends State<WeekScheduleScreen> {
       isScrollControlled: true,
       builder: (ctx) => Consumer<AppController>(
         builder: (ctx, ctrl, _) => SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 22),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                Row(
+                  children: [
+                    const Text(
+                      '课表美化工作室',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                    const Spacer(),
+                    TextButton.icon(
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _openPosterSheet(context, ctrl);
+                      },
+                      icon: const Icon(Icons.wallpaper_rounded, size: 17),
+                      label: const Text('生成锁屏图'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
                 const Text(
-                  '课表外观微调（实时生效）',
-                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                  '内置美学背景（开箱即换）',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final preset in ZutBackdropPreset.values)
+                      ChoiceChip(
+                        label: Text(preset.label),
+                        selected: ctrl.backdropPreset == preset,
+                        onSelected: (_) => ctrl.setBackdropPreset(preset),
+                      ),
+                  ],
                 ),
                 const SizedBox(height: 12),
                 _SliderRow(
                   label: '格子高度',
                   valueText: '${ctrl.gridRowHeight.round()}',
                   value: ctrl.gridRowHeight,
-                  min: 52,
+                  min: 54,
                   max: 86,
                   onChanged: (v) => ctrl.updateAppearance(gridRowHeight: v),
                 ),
@@ -297,28 +368,35 @@ class _WeekScheduleScreenState extends State<WeekScheduleScreen> {
                   label: '卡片圆角',
                   valueText: '${ctrl.gridCardRadius.round()}',
                   value: ctrl.gridCardRadius,
-                  min: 6,
+                  min: 8,
                   max: 20,
                   onChanged: (v) => ctrl.updateAppearance(gridCardRadius: v),
                 ),
                 _SliderRow(
-                  label: '卡片不透明度',
+                  label: '卡片透明',
                   valueText: '${(ctrl.gridCardOpacity * 100).round()}%',
                   value: ctrl.gridCardOpacity,
-                  min: 0.60,
+                  min: 0.65,
                   max: 1.0,
                   onChanged: (v) => ctrl.updateAppearance(gridCardOpacity: v),
                 ),
                 if (ctrl.wallpaperPath != null)
                   _SliderRow(
-                    label: '壁纸高斯模糊',
+                    label: '相册模糊',
                     valueText: ctrl.wallpaperBlur.toStringAsFixed(0),
                     value: ctrl.wallpaperBlur,
                     min: 0,
                     max: 20,
                     onChanged: (v) => ctrl.updateAppearance(wallpaperBlur: v),
                   ),
-                const Divider(height: 18),
+                const Divider(height: 16),
+                SwitchListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('强制显示周六周日（关闭时无周末课自动宽屏显示周一至周五）'),
+                  value: ctrl.showWeekend,
+                  onChanged: (v) => ctrl.updateAppearance(showWeekend: v),
+                ),
                 SwitchListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
@@ -326,13 +404,6 @@ class _WeekScheduleScreenState extends State<WeekScheduleScreen> {
                   value: ctrl.showNonCurrentWeek,
                   onChanged: (v) =>
                       ctrl.updateAppearance(showNonCurrentWeek: v),
-                ),
-                SwitchListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('显示周六与周日'),
-                  value: ctrl.showWeekend,
-                  onChanged: (v) => ctrl.updateAppearance(showWeekend: v),
                 ),
                 SwitchListTile(
                   dense: true,
@@ -385,7 +456,7 @@ class _WeekScheduleScreenState extends State<WeekScheduleScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                '选择周次（当前为第 $actualWeek 周，也可左右滑动切周）',
+                '选择周次（当前第 $actualWeek 周 · 也可左右滑动切周）',
                 style: const TextStyle(
                   fontSize: 15,
                   fontWeight: FontWeight.w800,
@@ -771,6 +842,44 @@ class _WeekScheduleScreenState extends State<WeekScheduleScreen> {
   }
 }
 
+class _HeaderPillButton extends StatelessWidget {
+  const _HeaderPillButton({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return GlassCard(
+      radius: 16,
+      blur: 10,
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+      onTap: onTap,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 15, color: scheme.primary),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: scheme.onSurface,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _WeekGridPage extends StatelessWidget {
   const _WeekGridPage({
     required this.week,
@@ -795,7 +904,6 @@ class _WeekGridPage extends StatelessWidget {
         )
         .toList();
 
-    // Sort so current-week non-cancelled courses take top priority.
     visible.sort((a, b) {
       final aCur = a.occursInWeek(week) && !a.cancelled ? 0 : 1;
       final bCur = b.occursInWeek(week) && !b.cancelled ? 0 : 1;
@@ -857,7 +965,13 @@ class _WeekGridPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final dayCount = controller.showWeekend ? 7 : 5;
+    final hasWeekendCourses = controller.courses.any(
+      (c) =>
+          c.dayOfWeek >= 6 &&
+          (c.occursInWeek(week) || controller.showNonCurrentWeek),
+    );
+    // Smart wide 5-day grid when Sat/Sun are empty (unless user explicitly forces weekend)
+    final dayCount = (hasWeekendCourses || controller.showWeekend) ? 7 : 5;
     final rowHeight = controller.gridRowHeight;
     final cardRadius = controller.gridCardRadius;
     final cardOpacity = controller.gridCardOpacity;
@@ -872,21 +986,9 @@ class _WeekGridPage extends StatelessWidget {
 
     return Column(
       children: [
-        // Frosted weekday header bar
-        Container(
-          margin: const EdgeInsets.fromLTRB(10, 2, 10, 8),
-          padding: const EdgeInsets.fromLTRB(36, 6, 4, 6),
-          decoration: BoxDecoration(
-            color: (isDark ? const Color(0xFF1A2026) : Colors.white).withValues(
-              alpha: isDark ? 0.62 : 0.72,
-            ),
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(
-              color: (isDark ? Colors.white : Colors.black).withValues(
-                alpha: isDark ? 0.08 : 0.05,
-              ),
-            ),
-          ),
+        // Crisp minimalist weekday bar
+        Padding(
+          padding: const EdgeInsets.fromLTRB(44, 2, 10, 8),
           child: Row(
             children: [
               for (var day = 1; day <= dayCount; day++)
@@ -906,15 +1008,14 @@ class _WeekGridPage extends StatelessWidget {
         ),
         Expanded(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(6, 0, 10, 110),
+            padding: const EdgeInsets.fromLTRB(6, 0, 10, 102),
             child: SizedBox(
               height: rowHeight * 10,
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Section axis
                   SizedBox(
-                    width: 40,
+                    width: 38,
                     child: Column(
                       children: [
                         for (var s = 1; s <= 10; s++)
@@ -927,13 +1028,12 @@ class _WeekGridPage extends StatelessWidget {
                                   '$s',
                                   style: TextStyle(
                                     fontWeight: FontWeight.w800,
-                                    fontSize: 12,
+                                    fontSize: 11.5,
                                     color: scheme.onSurface.withValues(
-                                      alpha: 0.85,
+                                      alpha: 0.78,
                                     ),
                                   ),
                                 ),
-                                const SizedBox(height: 1),
                                 Text(
                                   controller.bells
                                       .firstWhere(
@@ -942,9 +1042,9 @@ class _WeekGridPage extends StatelessWidget {
                                       )
                                       .startText,
                                   style: TextStyle(
-                                    fontSize: 9,
+                                    fontSize: 8.5,
                                     color: scheme.onSurfaceVariant.withValues(
-                                      alpha: 0.75,
+                                      alpha: 0.65,
                                     ),
                                   ),
                                 ),
@@ -954,14 +1054,13 @@ class _WeekGridPage extends StatelessWidget {
                       ],
                     ),
                   ),
-                  // Grid
                   Expanded(
                     child: LayoutBuilder(
                       builder: (context, constraints) {
                         final colW = constraints.maxWidth / dayCount;
                         return Stack(
                           children: [
-                            // Today column soft vertical highlight
+                            // Today subtle luminous column tint
                             if (week == currentWeek && now.weekday <= dayCount)
                               Positioned(
                                 left: (now.weekday - 1) * colW,
@@ -971,13 +1070,12 @@ class _WeekGridPage extends StatelessWidget {
                                 child: Container(
                                   decoration: BoxDecoration(
                                     color: scheme.primary.withValues(
-                                      alpha: isDark ? 0.08 : 0.045,
+                                      alpha: isDark ? 0.08 : 0.04,
                                     ),
                                     borderRadius: BorderRadius.circular(14),
                                   ),
                                 ),
                               ),
-                            // Subtle horizontal section lines + tap-to-add slots
                             for (var r = 0; r < 10; r++)
                               Positioned(
                                 top: r * rowHeight,
@@ -999,8 +1097,8 @@ class _WeekGridPage extends StatelessWidget {
                                                   color: scheme.outlineVariant
                                                       .withValues(
                                                         alpha: r % 2 == 0
-                                                            ? 0.24
-                                                            : 0.11,
+                                                            ? 0.22
+                                                            : 0.08,
                                                       ),
                                                   width: 0.7,
                                                 ),
@@ -1012,9 +1110,8 @@ class _WeekGridPage extends StatelessWidget {
                                   ],
                                 ),
                               ),
-                            // Course cards
                             for (final group in groups)
-                              _buildCourseCard(
+                              _buildCourseTile(
                                 context,
                                 group: group,
                                 colW: colW,
@@ -1022,8 +1119,8 @@ class _WeekGridPage extends StatelessWidget {
                                 cardRadius: cardRadius,
                                 cardOpacity: cardOpacity,
                                 brightness: brightness,
+                                isWide: dayCount == 5,
                               ),
-                            // Live current-time line
                             if (timeLineY != null && now.weekday <= dayCount)
                               Positioned(
                                 left: (now.weekday - 1) * colW,
@@ -1033,8 +1130,8 @@ class _WeekGridPage extends StatelessWidget {
                                   child: Row(
                                     children: [
                                       Container(
-                                        width: 7,
-                                        height: 7,
+                                        width: 6.5,
+                                        height: 6.5,
                                         decoration: BoxDecoration(
                                           color: scheme.primary,
                                           shape: BoxShape.circle,
@@ -1042,7 +1139,7 @@ class _WeekGridPage extends StatelessWidget {
                                       ),
                                       Expanded(
                                         child: Container(
-                                          height: 1.8,
+                                          height: 1.6,
                                           color: scheme.primary.withValues(
                                             alpha: 0.85,
                                           ),
@@ -1066,7 +1163,7 @@ class _WeekGridPage extends StatelessWidget {
     );
   }
 
-  Widget _buildCourseCard(
+  Widget _buildCourseTile(
     BuildContext context, {
     required _SlotGroup group,
     required double colW,
@@ -1074,6 +1171,7 @@ class _WeekGridPage extends StatelessWidget {
     required double cardRadius,
     required double cardOpacity,
     required Brightness brightness,
+    required bool isWide,
   }) {
     final c = group.primary;
     final swatch = ZutAppTheme.swatchOf(c.colorIndex);
@@ -1081,59 +1179,60 @@ class _WeekGridPage extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final isDark = brightness == Brightness.dark;
 
-    final fill = isGhost
-        ? (isDark ? const Color(0xFF20242A) : const Color(0xFFEDF0F3))
-              .withValues(alpha: 0.55)
-        : swatch.fill(brightness).withValues(alpha: cardOpacity);
     final ink = isGhost
-        ? scheme.onSurfaceVariant.withValues(alpha: 0.65)
+        ? scheme.onSurfaceVariant.withValues(alpha: 0.62)
         : swatch.ink(brightness);
-    final borderColor = isGhost
-        ? scheme.outlineVariant.withValues(alpha: 0.45)
-        : swatch.accent.withValues(alpha: isDark ? 0.42 : 0.28);
 
     return Positioned(
-      left: (c.dayOfWeek - 1) * colW + 2.5,
-      top: (c.startSection - 1) * rowHeight + 2.5,
-      width: colW - 5,
-      height: c.span * rowHeight - 5,
+      left: (c.dayOfWeek - 1) * colW + 2,
+      top: (c.startSection - 1) * rowHeight + 2,
+      width: colW - 4,
+      height: c.span * rowHeight - 4,
       child: GestureDetector(
         onTap: () => onTapGroup(group),
         child: Container(
           decoration: BoxDecoration(
-            color: fill,
+            color: isGhost
+                ? (isDark ? const Color(0xFF1E232C) : Colors.white).withValues(
+                    alpha: 0.52,
+                  )
+                : null,
+            gradient: isGhost
+                ? null
+                : LinearGradient(
+                    colors: [
+                      swatch.fill(brightness).withValues(alpha: cardOpacity),
+                      swatch.fillEnd(brightness).withValues(alpha: cardOpacity),
+                    ],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
             borderRadius: BorderRadius.circular(cardRadius),
-            border: Border.all(color: borderColor, width: 0.9),
+            border: Border.all(
+              color: isGhost
+                  ? scheme.outlineVariant.withValues(alpha: 0.45)
+                  : Colors.white.withValues(alpha: isDark ? 0.12 : 0.7),
+              width: 0.9,
+            ),
             boxShadow: isGhost
                 ? null
                 : [
                     BoxShadow(
                       color: swatch.accent.withValues(
-                        alpha: isDark ? 0.14 : 0.08,
+                        alpha: isDark ? 0.18 : 0.12,
                       ),
-                      blurRadius: 8,
-                      offset: const Offset(0, 3),
+                      blurRadius: 10,
+                      offset: const Offset(0, 4),
                     ),
                   ],
           ),
           child: Stack(
             children: [
-              // Subtle top-left Morandi accent bar
-              if (!isGhost)
-                Positioned(
-                  left: 0,
-                  top: 8,
-                  bottom: 8,
-                  width: 3,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: swatch.accent,
-                      borderRadius: BorderRadius.circular(3),
-                    ),
-                  ),
-                ),
               Padding(
-                padding: EdgeInsets.fromLTRB(isGhost ? 6 : 7.5, 6, 5, 5),
+                padding: EdgeInsets.symmetric(
+                  horizontal: isWide ? 6.5 : 4.5,
+                  vertical: 5.5,
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -1151,30 +1250,45 @@ class _WeekGridPage extends StatelessWidget {
                           ),
                         ),
                       ),
-                    Text(
-                      c.name,
-                      maxLines: c.span >= 2 ? 3 : 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                        height: 1.2,
-                        color: ink,
-                        decoration: c.cancelled
-                            ? TextDecoration.lineThrough
-                            : null,
+                    Expanded(
+                      child: Text(
+                        c.name,
+                        maxLines: c.span >= 2 ? 4 : 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: isWide ? 11.5 : 10.5,
+                          fontWeight: FontWeight.w800,
+                          height: 1.22,
+                          letterSpacing: -0.2,
+                          color: ink,
+                          decoration: c.cancelled
+                              ? TextDecoration.lineThrough
+                              : null,
+                        ),
                       ),
                     ),
                     if (c.room.isNotEmpty) ...[
                       const SizedBox(height: 3),
-                      Text(
-                        '@${c.room}',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 9.2,
-                          height: 1.15,
-                          color: ink.withValues(alpha: 0.78),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: (isDark ? Colors.black : Colors.white)
+                              .withValues(alpha: isGhost ? 0.25 : 0.45),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          c.room,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: isWide ? 9.5 : 8.5,
+                            fontWeight: FontWeight.w700,
+                            height: 1.15,
+                            color: ink.withValues(alpha: 0.88),
+                          ),
                         ),
                       ),
                     ],
@@ -1183,22 +1297,22 @@ class _WeekGridPage extends StatelessWidget {
               ),
               if (group.extraCount > 0)
                 Positioned(
-                  right: 4,
-                  top: 4,
+                  right: 3.5,
+                  top: 3.5,
                   child: Container(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 5,
-                      vertical: 1.5,
+                      horizontal: 4.5,
+                      vertical: 1,
                     ),
                     decoration: BoxDecoration(
                       color: swatch.accent,
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: BorderRadius.circular(7),
                     ),
                     child: Text(
                       '+${group.extraCount}',
                       style: const TextStyle(
                         color: Colors.white,
-                        fontSize: 9,
+                        fontSize: 8.5,
                         fontWeight: FontWeight.w800,
                       ),
                     ),
@@ -1226,33 +1340,36 @@ class _DayHeaderCell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      decoration: BoxDecoration(
-        color: isToday ? scheme.primary : Colors.transparent,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Column(
-        children: [
-          Text(
-            weekdayShortNames[dayOfWeek - 1],
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          weekdayShortNames[dayOfWeek - 1],
+          style: TextStyle(
+            fontWeight: isToday ? FontWeight.w900 : FontWeight.w600,
+            fontSize: 11.5,
+            color: isToday ? scheme.primary : scheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 3),
+        Container(
+          width: 26,
+          height: 22,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: isToday ? scheme.primary : Colors.transparent,
+            borderRadius: BorderRadius.circular(11),
+          ),
+          child: Text(
+            '${date.day}',
             style: TextStyle(
-              fontWeight: FontWeight.w800,
-              fontSize: 12,
-              color: isToday ? Colors.white : null,
+              fontSize: 11,
+              fontWeight: isToday ? FontWeight.w900 : FontWeight.w600,
+              color: isToday ? Colors.white : scheme.onSurface,
             ),
           ),
-          Text(
-            '${date.month}/${date.day}',
-            style: TextStyle(
-              fontSize: 9.5,
-              color: isToday
-                  ? Colors.white.withValues(alpha: 0.9)
-                  : scheme.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
@@ -1279,7 +1396,7 @@ class _SliderRow extends StatelessWidget {
     return Row(
       children: [
         SizedBox(
-          width: 84,
+          width: 68,
           child: Text(label, style: const TextStyle(fontSize: 13)),
         ),
         Expanded(
@@ -1291,7 +1408,7 @@ class _SliderRow extends StatelessWidget {
           ),
         ),
         SizedBox(
-          width: 40,
+          width: 38,
           child: Text(
             valueText,
             textAlign: TextAlign.end,

@@ -117,6 +117,25 @@ class SettingsScreen extends StatelessWidget {
                         ),
                     ],
                   ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    '内置美学背景',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final preset in ZutBackdropPreset.values)
+                        ChoiceChip(
+                          label: Text(preset.label),
+                          selected: controller.backdropPreset == preset,
+                          onSelected: (_) =>
+                              controller.setBackdropPreset(preset),
+                        ),
+                    ],
+                  ),
                   const SizedBox(height: 14),
                   SegmentedButton<ThemeMode>(
                     showSelectedIcon: false,
@@ -307,7 +326,7 @@ class SettingsScreen extends StatelessWidget {
                 ),
                 const ListTile(
                   leading: Icon(Icons.info_outline_rounded),
-                  title: Text('中工课表 · ZUTClass v2.0.0'),
+                  title: Text('中工课表 · ZUTClass v2.1.0'),
                   subtitle: Text(
                     '专为中原工学院同学打造的开源无广告校园助手\n博学弘德 · 自强不息',
                   ),

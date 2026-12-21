@@ -18,6 +18,7 @@ class AppController extends ChangeNotifier {
 
   static const _kCampus = 'zut_campus';
   static const _kPalette = 'zut_palette';
+  static const _kBackdropPreset = 'zut_backdrop_preset';
   static const _kThemeMode = 'zut_theme_mode';
   static const _kSemesterStart = 'zut_semester_start';
   static const _kBells = 'zut_bells';
@@ -48,8 +49,11 @@ class AppController extends ChangeNotifier {
   ZutCampus _campus = ZutCampus.longhu;
   ZutCampus get campus => _campus;
 
-  ZutPalette _palette = ZutPalette.longhuGreen;
+  ZutPalette _palette = ZutPalette.skyBlue;
   ZutPalette get palette => _palette;
+
+  ZutBackdropPreset _backdropPreset = ZutBackdropPreset.auroraBlue;
+  ZutBackdropPreset get backdropPreset => _backdropPreset;
 
   ThemeMode _themeMode = ThemeMode.system;
   ThemeMode get themeMode => _themeMode;
@@ -96,7 +100,7 @@ class AppController extends ChangeNotifier {
   bool _showNonCurrentWeek = true;
   bool get showNonCurrentWeek => _showNonCurrentWeek;
 
-  bool _showWeekend = true;
+  bool _showWeekend = false;
   bool get showWeekend => _showWeekend;
 
   bool _glassEffect = true;
@@ -147,6 +151,7 @@ class AppController extends ChangeNotifier {
 
     _campus = ZutCampus.fromName(p.getString(_kCampus));
     _palette = ZutPalette.fromName(p.getString(_kPalette));
+    _backdropPreset = ZutBackdropPreset.fromName(p.getString(_kBackdropPreset));
     _themeMode = ThemeMode.values.firstWhere(
       (m) => m.name == p.getString(_kThemeMode),
       orElse: () => ThemeMode.system,
@@ -198,7 +203,7 @@ class AppController extends ChangeNotifier {
     _gridCardRadius = p.getDouble(_kGridCardRadius) ?? 13.0;
     _gridCardOpacity = p.getDouble(_kGridCardOpacity) ?? 0.92;
     _showNonCurrentWeek = p.getBool(_kShowNonCurrentWeek) ?? true;
-    _showWeekend = p.getBool(_kShowWeekend) ?? true;
+    _showWeekend = p.getBool(_kShowWeekend) ?? false;
     _glassEffect = p.getBool(_kGlassEffect) ?? true;
     _homeOrder = p.getStringList(_kHomeOrder) ?? _homeOrder;
     _showCat = p.getBool(_kShowCat) ?? true;
@@ -353,6 +358,7 @@ class AppController extends ChangeNotifier {
     if (p == null) return;
     await p.setString(_kCampus, _campus.name);
     await p.setString(_kPalette, _palette.name);
+    await p.setString(_kBackdropPreset, _backdropPreset.name);
     await p.setString(_kThemeMode, _themeMode.name);
     await p.setString(_kSemesterStart, _semesterStart.toIso8601String());
     await p.setString(
@@ -442,6 +448,12 @@ class AppController extends ChangeNotifier {
     notifyListeners();
     await _persistAll();
     await _syncWidgets();
+  }
+
+  Future<void> setBackdropPreset(ZutBackdropPreset preset) async {
+    _backdropPreset = preset;
+    notifyListeners();
+    await _persistAll();
   }
 
   Future<void> setThemeMode(ThemeMode mode) async {
