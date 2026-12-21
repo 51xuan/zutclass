@@ -38,18 +38,41 @@ class ZutJwParser {
       if (item is! Map) continue;
       final row = Map<String, dynamic>.from(item);
 
-      final name = _pickText(row, ['KCM', 'kcm', 'name', 'courseName']);
+      final name = _pickText(row, [
+        'KCM',
+        'KCMC',
+        'SYXMMC',
+        'kcm',
+        'name',
+        'courseName',
+      ]);
       if (name.isEmpty) continue;
 
-      final teacher = _pickText(row, ['SKJS', 'skjs', 'teacher', 'JSM']);
-      final room = _pickText(row, ['JASMC', 'jasmc', 'JXDD', 'room', 'location']);
-      final day = _pickInt(row, ['SKXQ', 'skxq', 'dayOfWeek', 'day'], fallback: 1);
-      final start = _pickInt(row, ['KSJC', 'ksjc', 'startSection', 'start'], fallback: 1);
-      final end = _pickInt(row, ['JSJC', 'jsjc', 'endSection', 'end'], fallback: start + 1);
+      final teacher = _pickText(row, ['SKJS', 'JSXM', 'skjs', 'teacher', 'JSM']);
+      final room = _pickText(row, [
+        'JASMC',
+        'SKDD',
+        'JXDD',
+        'SYSMC',
+        'jasmc',
+        'room',
+        'location',
+      ]);
+      final day = _pickInt(row, ['SKXQ', 'XQ', 'skxq', 'dayOfWeek', 'day'], fallback: 1);
+      final start = _pickInt(
+        row,
+        ['KSJC', 'KSJCDM', 'ksjc', 'startSection', 'start'],
+        fallback: 1,
+      );
+      final end = _pickInt(
+        row,
+        ['JSJC', 'JSJCDM', 'jsjc', 'endSection', 'end'],
+        fallback: start + 1,
+      );
       final credit = double.tryParse(_pickText(row, ['XF', 'xf', 'credit'])) ?? 0;
 
       final skzc = _pickText(row, ['SKZC', 'skzc']);
-      final zcmc = _pickText(row, ['ZCMC', 'zcmc', 'weeksText']);
+      final zcmc = _pickText(row, ['ZCMC', 'SKZCMC', 'zcmc', 'weeksText']);
       var weeks = parseWeeksBitmask(skzc);
       if (weeks.isEmpty) {
         weeks = parseWeeksExpression(zcmc);

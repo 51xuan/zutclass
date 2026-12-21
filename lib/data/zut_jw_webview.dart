@@ -58,11 +58,11 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
   bool get _isOnWdkb => _currentUrl.toLowerCase().contains('wdkb');
 
   bool get _canExtract {
-    if (_pageHasError || _isOnLogin) return false;
+    if (_pageHasError) return false;
+    if (_isOnWdkb) return true;
+    if (_isOnLogin) return false;
     final lower = _currentUrl.toLowerCase();
-    return lower.contains('i.zut.edu.cn') ||
-        lower.contains('jw.zut.edu.cn') ||
-        lower.contains('wpn.zut.edu.cn');
+    return lower.contains('zut.edu.cn');
   }
 
   static const _sameTabShimJs = r'''
@@ -226,34 +226,56 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
     } catch (_) {}
 
     const body = xnxqdm ? ('XNXQDM=' + encodeURIComponent(xnxqdm)) : '';
-    let kbJson = null;
-    for (const ep of ['modules/xskcb/xskcb.do', 'modules/xskcb/cxxszhxqkb.do']) {
-      const kbRes = await fetch(base + ep, {
-        method: 'POST',
-        credentials: 'include',
-        headers: commonHeaders,
-        body
-      });
-      if (!kbRes.ok) continue;
+    const mergedRows = [];
+    const seenKeys = new Set();
+    const endpoints = [
+      'modules/xskcb/xskcb.do',
+      'modules/xskcb/cxxszhxqkb.do',
+      'modules/xskcb/xsjxkcb.do',
+      'modules/xskcb/xskcsj.do'
+    ];
+    for (const ep of endpoints) {
       try {
+        const kbRes = await fetch(base + ep, {
+          method: 'POST',
+          credentials: 'include',
+          headers: commonHeaders,
+          body
+        });
+        if (!kbRes.ok) continue;
         const parsed = await kbRes.json();
         const d = parsed && parsed.datas;
-        const rows = (d && ((d.xskcb && d.xskcb.rows) || (d.cxxszhxqkb && d.cxxszhxqkb.rows))) || [];
-        if (rows.length > 0) {
-          kbJson = parsed;
-          break;
+        if (!d || typeof d !== 'object') continue;
+        for (const k of Object.keys(d)) {
+          const rows = d[k] && d[k].rows;
+          if (!Array.isArray(rows)) continue;
+          for (const r of rows) {
+            if (!r || typeof r !== 'object') continue;
+            const key = [
+              r.KCM || r.KCMC || r.SYXMMC || '',
+              r.SKXQ || r.XQ || '',
+              r.KSJC || r.KSJCDM || '',
+              r.JSJC || r.JSJCDM || '',
+              r.ZCMC || r.SKZC || '',
+              r.JASMC || r.SKDD || r.JXDD || ''
+            ].join('|');
+            if (!seenKeys.has(key)) {
+              seenKeys.add(key);
+              mergedRows.push(r);
+            }
+          }
         }
       } catch (_) {}
     }
 
-    if (!kbJson) {
+    if (mergedRows.length === 0) {
       return JSON.stringify({
         ok: false,
         needOpenApp: true,
-        error: '请先在页面内点进「我的课表」并确认页面已显示课表，再点下方提取按钮。'
+        error: '当前地址(' + window.location.host + ')未返回课表接口数据，请确认已点开「我的课表」且页面已显示课程后重试。'
       });
     }
-    return JSON.stringify({ok: true, xnxqdm: xnxqdm, payload: kbJson});
+    return JSON.stringify({ok: true, xnxqdm: xnxqdm, payload: mergedRows});
   } catch (e) {
     return JSON.stringify({ok: false, error: String(e)});
   }
