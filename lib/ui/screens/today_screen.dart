@@ -1,26 +1,35 @@
 import 'dart:async';
-import 'dart:math' as math;
+import 'dart:ui';
 
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/models/course.dart';
+import '../../core/models/grade_model.dart';
 import '../../core/models/zut_calendar.dart';
 import '../../core/state/app_controller.dart';
-import '../../theme/app_theme.dart';
+import '../../data/zut_jw_webview.dart';
 import '../widgets/glass_card.dart';
+import '../widgets/liquid_glass_archive.dart';
 import 'global_search_sheet.dart';
+import 'schedule_poster_sheet.dart';
 
 class TodayScreen extends StatefulWidget {
   const TodayScreen({
     super.key,
     required this.onOpenElectricity,
     required this.onOpenWeek,
+    required this.onOpenGrades,
+    required this.onOpenPickups,
+    required this.onOpenTasks,
   });
 
   final VoidCallback onOpenElectricity;
   final VoidCallback onOpenWeek;
+  final VoidCallback onOpenGrades;
+  final VoidCallback onOpenPickups;
+  final VoidCallback onOpenTasks;
 
   @override
   State<TodayScreen> createState() => _TodayScreenState();
@@ -29,10 +38,12 @@ class TodayScreen extends StatefulWidget {
 class _TodayScreenState extends State<TodayScreen> {
   Timer? _ticker;
   DateTime _now = DateTime.now();
+  late int _selectedDayIndex; // 0..6 for Mon..Sun
 
   @override
   void initState() {
     super.initState();
+    _selectedDayIndex = (_now.weekday - 1).clamp(0, 6);
     _ticker = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted) setState(() => _now = DateTime.now());
     });
@@ -44,38 +55,246 @@ class _TodayScreenState extends State<TodayScreen> {
     super.dispose();
   }
 
-  String _greeting() {
-    final h = _now.hour;
-    if (h < 6) return '夜深了';
-    if (h < 11) return '早安';
-    if (h < 14) return '中午好';
-    if (h < 18) return '下午好';
-    return '晚上好';
+  Future<void> _openQuickImport(
+    BuildContext context,
+    AppController controller,
+  ) async {
+    final imported = await Navigator.push<List<Course>>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => const ZutJwWebViewScreen(mode: ZutPortalMode.schedule),
+      ),
+    );
+    if (imported != null && imported.isNotEmpty) {
+      await controller.replaceCourses(imported);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('已导入 ${imported.length} 门中工教务课程')),
+        );
+      }
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final controller = context.watch<AppController>();
     final week = controller.currentWeek;
-    final todayResolved = controller.resolveDayCourses(_now);
-    final todayCourses = todayResolved.courses;
-    final todayAdjustment = todayResolved.adjustment;
-    final tomorrow = _now.add(const Duration(days: 1));
-    final tomorrowCourses = controller.resolveDayCourses(tomorrow).courses;
+    final todayDayIdx = (_now.weekday - 1).clamp(0, 6);
+    final weekMonday = ZutAcademicCalendar.dateForWeekDay(
+      controller.semesterStart,
+      week,
+      1,
+    );
+
+    // Resolve all 7 days of current week for the 3D Liquid Glass Folder Fan
+    final dayDates = List<DateTime>.generate(
+      7,
+      (i) => weekMonday.add(Duration(days: i)),
+    );
+    final dayResolved = [
+      for (final d in dayDates) controller.resolveDayCourses(d),
+    ];
+
+    final todayCourses = dayResolved[todayDayIdx].courses;
+    final selectedDate = dayDates[_selectedDayIndex];
+    final selectedResolved = dayResolved[_selectedDayIndex];
+    final selectedCourses = selectedResolved.courses;
+    final selectedAdjustment = selectedResolved.adjustment;
+
     final status = ScheduleAnalyzer.evaluate(
       todayCourses: todayCourses,
       bells: controller.bells,
       now: _now,
     );
     final nowMin = _now.hour * 60 + _now.minute;
-    final finishedCount = todayCourses.where((c) {
+    final finishedToday = todayCourses.where((c) {
       if (c.cancelled) return false;
       final (_, end) = c.minuteBoundsFor(controller.bells);
       return end <= nowMin;
     }).length;
-    final dayProgress = todayCourses.isEmpty
+    final todayCompletion = todayCourses.isEmpty
         ? 1.0
-        : (finishedCount / todayCourses.length).clamp(0.0, 1.0);
+        : (finishedToday / todayCourses.length).clamp(0.0, 1.0);
+    final liveDayProgress = status.phase == ClassPhase.ongoing
+        ? ((finishedToday + status.progress) /
+                  (todayCourses.isEmpty ? 1 : todayCourses.length))
+              .clamp(0.0, 1.0)
+        : todayCompletion;
+
+    final semesterProgress = (week / 19.0).clamp(0.05, 1.0);
+    final pendingTasks = controller.tasks.where((t) => !t.completed).length;
+    final pendingPickups = controller.pickups.where((p) => !p.pickedUp).length;
+    final totalBadge = pendingTasks + pendingPickups;
+
+    final folderItems = <ArchiveFolderItem>[
+      for (var i = 0; i < 7; i++)
+        ArchiveFolderItem(
+          shortLabel: weekdayFullNames[i],
+          title: i == todayDayIdx
+              ? '${weekdayFullNames[i]} · 今日'
+              : '${weekdayFullNames[i]}档案',
+          subtitle:
+              '第$week周 · ${DateFormat('M月d日').format(dayDates[i])}'
+              '${dayResolved[i].adjustment != null ? ' · 调休' : ''}',
+          count: dayResolved[i].courses.length,
+          metricText: i == todayDayIdx
+              ? '${(liveDayProgress * 100).round()}'
+              : '${dayResolved[i].courses.length}',
+          metricSuffix: i == todayDayIdx ? '%' : '节',
+          isToday: i == todayDayIdx,
+        ),
+    ];
+
+    final w = controller.weather;
+    final weatherLabel = w == null
+        ? '天气'
+        : '${w.temperature.toStringAsFixed(0)}° ${w.description}';
+
+    final campusShort = controller.campus == ZutCampus.zhongyuan
+        ? '中原'
+        : (controller.campus == ZutCampus.hangkonggang ? '航空港' : '龙湖');
+    final otherCampusShort = controller.campus == ZutCampus.zhongyuan
+        ? '龙湖'
+        : '中原';
+
+    // Prepare Vernier timeline card content
+    final nextEvents = [
+      ...ZutAcademicCalendar.officialEvents,
+      ...controller.customEvents,
+    ].where((e) => e.daysUntil(_now) >= 0).toList()
+      ..sort((a, b) => a.date.compareTo(b.date));
+    final nextEvent = nextEvents.isEmpty ? null : nextEvents.first;
+    final upcomingExams = controller.exams
+        .where((e) => (e.daysUntil(_now) ?? -1) >= 0)
+        .toList()
+      ..sort(
+        (a, b) =>
+            (a.startDate ?? DateTime(2099)).compareTo(b.startDate ?? DateTime(2099)),
+      );
+    final nextExam = upcomingExams.isEmpty ? null : upcomingExams.first;
+
+    final bool showClassTimeline =
+        status.phase == ClassPhase.ongoing ||
+        status.phase == ClassPhase.upcoming;
+
+    final String timelineHeadline;
+    final String timelineDateMeta;
+    final String timelinePhaseTag;
+    final double timelineProgress;
+    final String timelineStart;
+    final String timelineMid;
+    final String timelineEnd;
+    final List<({double fraction, Color color})> timelineMilestones;
+
+    if (showClassTimeline && status.course != null) {
+      final c = status.course!;
+      timelineHeadline = status.phase == ClassPhase.ongoing
+          ? '剩 ${status.remainingMinutes} 分钟 · ${c.name}'
+          : '${status.remainingMinutes} 分钟后 · ${c.name}';
+      timelineDateMeta =
+          '${c.timeRangeFor(controller.bells)}'
+          '${c.room.isNotEmpty ? ' · ${c.room}' : ''}';
+      timelinePhaseTag = status.phase == ClassPhase.ongoing ? '正在上课' : '即将上课';
+      final dayStartMin = controller.bells.first.startMinutes;
+      final dayEndMin = controller.bells.last.endMinutes;
+      timelineProgress =
+          ((nowMin - dayStartMin) / (dayEndMin - dayStartMin)).clamp(0.02, 0.98);
+      timelineStart = controller.bells.first.startText;
+      timelineMid = '14:00';
+      timelineEnd = controller.bells.last.endText;
+      const dotPalette = [
+        Color(0xFFF5B841),
+        Color(0xFF22E57A),
+        Color(0xFF38BDF8),
+        Color(0xFFFF5C5C),
+        Color(0xFFC084FC),
+      ];
+      timelineMilestones = [
+        for (var i = 0; i < todayCourses.length; i++)
+          (
+            fraction:
+                ((todayCourses[i].minuteBoundsFor(controller.bells).$1 -
+                            dayStartMin) /
+                        (dayEndMin - dayStartMin))
+                    .clamp(0.04, 0.96),
+            color: dotPalette[i % dotPalette.length],
+          ),
+      ];
+    } else if (nextExam != null) {
+      final days = nextExam.daysUntil(_now) ?? 0;
+      timelineHeadline = days == 0
+          ? '今日考试 · ${nextExam.courseName}'
+          : '$days 天后 · ${nextExam.courseName}';
+      timelineDateMeta = nextExam.room.isNotEmpty
+          ? '${nextExam.timeText} · ${nextExam.room}'
+          : nextExam.timeText;
+      timelinePhaseTag = '考前进度';
+      timelineProgress = semesterProgress;
+      timelineStart = '第1周';
+      timelineMid = '第$week周';
+      timelineEnd = '第19周';
+      timelineMilestones = [
+        (fraction: 0.05, color: const Color(0xFFF5B841)),
+        (fraction: 0.45, color: const Color(0xFFFF5C5C)),
+        (fraction: semesterProgress, color: const Color(0xFF22E57A)),
+        (fraction: 0.88, color: const Color(0xFF38BDF8)),
+        (fraction: 0.96, color: const Color(0xFFF5B841)),
+      ];
+    } else if (nextEvent != null) {
+      final days = nextEvent.daysUntil(_now);
+      timelineHeadline = days == 0
+          ? '今日 · ${nextEvent.title}'
+          : '$days 天 · ${nextEvent.title}';
+      timelineDateMeta = DateFormat('yyyy/MM/dd').format(nextEvent.date);
+      timelinePhaseTag = '当前进度';
+      timelineProgress = semesterProgress;
+      timelineStart = DateFormat('M月d日').format(controller.semesterStart);
+      timelineMid = '第$week周';
+      timelineEnd = DateFormat('M月d日').format(nextEvent.date);
+      timelineMilestones = [
+        (fraction: 0.04, color: const Color(0xFFF5B841)),
+        (fraction: 0.32, color: const Color(0xFFFF4D4F)),
+        (fraction: semesterProgress, color: const Color(0xFF22E57A)),
+        (fraction: 0.78, color: const Color(0xFF38BDF8)),
+        (fraction: 0.96, color: const Color(0xFFF5B841)),
+      ];
+    } else {
+      timelineHeadline = '第 $week 周 · 学期进行中';
+      timelineDateMeta = DateFormat('yyyy/MM/dd').format(_now);
+      timelinePhaseTag = '当前进度';
+      timelineProgress = semesterProgress;
+      timelineStart = '第1周';
+      timelineMid = '第$week周';
+      timelineEnd = '第19周';
+      timelineMilestones = [
+        (fraction: 0.05, color: const Color(0xFFF5B841)),
+        (fraction: semesterProgress, color: const Color(0xFF22E57A)),
+        (fraction: 0.95, color: const Color(0xFF38BDF8)),
+      ];
+    }
+
+    // Peeking cards inside the Emerald Archive Pocket
+    final elec = controller.electricity;
+    final elecMeta = elec.latest == null
+        ? '点击录入'
+        : '${elec.latest!.kwh.toStringAsFixed(1)} 度';
+    final gpaSummary = GpaSummary.compute(controller.grades);
+    final gpaMeta = controller.grades.isEmpty
+        ? '教务导入'
+        : 'GPA ${gpaSummary.weightedGpa.toStringAsFixed(2)}';
+    final pickupMeta = pendingPickups == 0 ? '全部已取' : '$pendingPickups 件待取';
+
+    final isViewingToday = _selectedDayIndex == todayDayIdx;
+    final pocketProgress = isViewingToday
+        ? liveDayProgress
+        : (selectedCourses.isEmpty ? 1.0 : 0.65);
+    final pocketStatusTag = isViewingToday
+        ? (status.phase == ClassPhase.ongoing
+              ? '进行中'
+              : (status.phase == ClassPhase.finished || selectedCourses.isEmpty
+                    ? '已完成'
+                    : '待上课'))
+        : '${selectedCourses.length} 节课';
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -87,17 +306,86 @@ class _TodayScreenState extends State<TodayScreen> {
             await controller.refreshWeather();
           },
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(18, 12, 18, 104),
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 110),
             children: [
-              _buildCleanHeader(context, controller, week),
-              if (todayAdjustment != null) ...[
-                const SizedBox(height: 10),
+              // 1. Minimalist Obsidian Luxury Header
+              ObsidianTopHeader(
+                campusShort: campusShort,
+                otherCampusShort: otherCampusShort,
+                onToggleCampus: () {
+                  final next = controller.campus == ZutCampus.zhongyuan
+                      ? ZutCampus.longhu
+                      : ZutCampus.zhongyuan;
+                  controller.setCampus(next);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('已切换至 ${next.label} 作息时间')),
+                  );
+                },
+                onOpenSearch: () {
+                  Navigator.push<void>(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const GlobalSearchScreen(),
+                    ),
+                  );
+                },
+                onOpenWeather: controller.refreshWeather,
+                weatherLabel: weatherLabel,
+                badgeCount: totalBadge,
+                onOpenNotifications: widget.onOpenTasks,
+              ),
+              const SizedBox(height: 12),
+
+              // 2. Floating Obsidian Action Capsule Track
+              ObsidianActionCapsuleBar(
+                actions: [
+                  (
+                    icon: Icons.download_rounded,
+                    label: '导出海报',
+                    onTap: () {
+                      Navigator.push<void>(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => SchedulePosterScreen(
+                            week: week,
+                            controller: controller,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                  (
+                    icon: Icons.insights_rounded,
+                    label: '查成绩',
+                    onTap: widget.onOpenGrades,
+                  ),
+                  (
+                    icon: Icons.add_rounded,
+                    label: '导课表',
+                    onTap: () => _openQuickImport(context, controller),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+
+              // 3. Signature 3D Curved Liquid Glass Folder Fan (Mon-Sun)
+              GlassFolderArcCarousel(
+                items: folderItems,
+                selectedIndex: _selectedDayIndex,
+                onSelectedChanged: (i) => setState(() => _selectedDayIndex = i),
+                onOpenDetail: widget.onOpenWeek,
+              ),
+              const SizedBox(height: 14),
+
+              // Statutory holiday/swap notice if active on selected day
+              if (selectedAdjustment != null) ...[
                 GlassCard(
                   enableBlur: controller.glassEffect,
-                  radius: 14,
+                  emeraldGlow: true,
+                  radius: 16,
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
+                    horizontal: 14,
+                    vertical: 10,
                   ),
                   child: Row(
                     children: [
@@ -109,123 +397,80 @@ class _TodayScreenState extends State<TodayScreen> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          '今日已启用调休规则：${todayAdjustment.summary}',
+                          '${weekdayFullNames[_selectedDayIndex]}已应用调休：${selectedAdjustment.summary}',
                           style: const TextStyle(
                             fontSize: 12,
-                            fontWeight: FontWeight.w700,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
                       ),
                     ],
                   ),
                 ),
+                const SizedBox(height: 12),
               ],
-              const SizedBox(height: 18),
-              _buildHeroRingCard(
-                context,
-                controller,
-                status,
-                dayProgress: status.phase == ClassPhase.ongoing
-                    ? status.progress
-                    : dayProgress,
-                finishedCount: finishedCount,
-                totalToday: todayCourses.length,
+
+              // 4. Curved-Shoulder Obsidian Key Dates & Vernier Timeline Card
+              FolderTimelineCard(
+                sectionTitle: '关键节点',
+                sectionSubtitle:
+                    '中原工学院 · ${controller.campus.label} · 第$week周',
+                headline: timelineHeadline,
+                dateMeta: timelineDateMeta,
+                activePhaseLabel: timelinePhaseTag,
+                progress: timelineProgress,
+                startLabel: timelineStart,
+                midLabel: timelineMid,
+                endLabel: timelineEnd,
+                milestoneFractions: timelineMilestones,
+                onTap: widget.onOpenWeek,
               ),
-              const SizedBox(height: 20),
-              // Section header directly on canvas (no card-inside-card!)
-              Row(
-                children: [
-                  Text(
-                    '今日日程',
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -0.2,
-                    ),
+              const SizedBox(height: 14),
+
+              // 5. Layered Emerald Liquid Glass Archive Pocket (Selected Day Courses)
+              EmeraldArchivePocketCard(
+                peekTabs: [
+                  (
+                    label: '电量',
+                    meta: elecMeta,
+                    onTap: widget.onOpenElectricity,
                   ),
-                  const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Theme.of(
-                        context,
-                      ).colorScheme.primary.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Text(
-                      '${todayCourses.length} 节',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                        color: Theme.of(context).colorScheme.primary,
-                      ),
-                    ),
+                  (
+                    label: '取件',
+                    meta: pickupMeta,
+                    onTap: widget.onOpenPickups,
                   ),
-                  const Spacer(),
-                  TextButton(
-                    style: TextButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                    ),
-                    onPressed: widget.onOpenWeek,
-                    child: const Text('全部周课表 ›'),
+                  (
+                    label: '学业档案',
+                    meta: gpaMeta,
+                    onTap: widget.onOpenGrades,
                   ),
                 ],
+                title: isViewingToday
+                    ? '今日课程'
+                    : '${weekdayFullNames[_selectedDayIndex]}课程',
+                subtitle:
+                    '${DateFormat('M月d日').format(selectedDate)} · 最近动态',
+                progressLabel: selectedCourses.isEmpty
+                    ? '本日自由安排 · 图书馆自习推荐'
+                    : (isViewingToday
+                          ? '已完成 $finishedToday / ${selectedCourses.length} 节课程'
+                          : '共排课 ${selectedCourses.length} 节 · 点击查看完整周课表'),
+                statusTag: pocketStatusTag,
+                progress: pocketProgress,
+                body: _buildPocketCourseList(
+                  context,
+                  controller,
+                  selectedCourses,
+                  isViewingToday: isViewingToday,
+                  nowMin: nowMin,
+                  activeCourseId: status.course?.id,
+                ),
               ),
-              const SizedBox(height: 8),
-              if (todayCourses.isEmpty)
-                GlassCard(
-                  enableBlur: controller.glassEffect,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 18,
-                    vertical: 22,
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.spa_outlined,
-                        color: Theme.of(context).colorScheme.primary,
-                        size: 26,
-                      ),
-                      const SizedBox(width: 14),
-                      const Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '今天没有安排课程',
-                              style: TextStyle(
-                                fontWeight: FontWeight.w800,
-                                fontSize: 15,
-                              ),
-                            ),
-                            SizedBox(height: 2),
-                            Text(
-                              '适合去龙湖图书馆自习，或整理一下作业待办',
-                              style: TextStyle(fontSize: 12.5),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                )
-              else
-                for (var i = 0; i < todayCourses.length; i++) ...[
-                  _buildFloatingClassCard(
-                    context,
-                    controller,
-                    todayCourses[i],
-                    nowMin: nowMin,
-                  ),
-                  const SizedBox(height: 10),
-                ],
-              const SizedBox(height: 10),
-              _buildSymmetricBentoRow(context, controller, tomorrowCourses),
+
               if (controller.showCat) ...[
                 const SizedBox(height: 12),
-                _buildMinimalCatBar(context, controller),
+                _buildSubtleCatBar(context, controller),
               ],
             ],
           ),
@@ -234,634 +479,303 @@ class _TodayScreenState extends State<TodayScreen> {
     );
   }
 
-  Widget _buildCleanHeader(
+  Widget _buildPocketCourseList(
     BuildContext context,
     AppController controller,
-    int week,
-  ) {
-    final scheme = Theme.of(context).colorScheme;
-    final dateStr = DateFormat('M月d日').format(_now);
-    final w = controller.weather;
-
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '$dateStr · ${weekdayFullNames[_now.weekday - 1]} · 第$week周',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: scheme.primary,
-                ),
-              ),
-              const SizedBox(height: 3),
-              Text(
-                '${_greeting()}，${controller.userNickname}',
-                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                  fontSize: 26,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: -0.6,
-                ),
-              ),
-            ],
+    List<Course> courses, {
+    required bool isViewingToday,
+    required int nowMin,
+    required String? activeCourseId,
+  }) {
+    if (courses.isEmpty) {
+      return GestureDetector(
+        onTap: widget.onOpenWeek,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: 0.24),
+              width: 0.85,
+            ),
           ),
-        ),
-        GlassCard(
-          enableBlur: controller.glassEffect,
-          radius: 16,
-          padding: const EdgeInsets.all(9),
-          onTap: () {
-            Navigator.push<void>(
-              context,
-              MaterialPageRoute(builder: (_) => const GlobalSearchScreen()),
-            );
-          },
-          child: Icon(Icons.search_rounded, size: 19, color: scheme.primary),
-        ),
-        const SizedBox(width: 8),
-        GlassCard(
-          enableBlur: controller.glassEffect,
-          radius: 18,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          onTap: controller.refreshWeather,
           child: Row(
-            mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                w != null && w.weatherCode >= 51
-                    ? Icons.umbrella_rounded
-                    : Icons.wb_cloudy_outlined,
-                size: 16,
-                color: scheme.primary,
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.18),
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: const Icon(
+                  Icons.spa_outlined,
+                  color: Colors.white,
+                  size: 19,
+                ),
               ),
-              const SizedBox(width: 6),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    w == null
-                        ? controller.campus.label
-                        : '${w.temperature.toStringAsFixed(0)}° ${w.description}',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w800,
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      '本日暂无课程安排',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white,
+                      ),
                     ),
-                  ),
-                  Text(
-                    controller.campus.label,
-                    style: TextStyle(
-                      fontSize: 9.5,
-                      color: scheme.onSurfaceVariant,
+                    const SizedBox(height: 2),
+                    Text(
+                      '可左右滑动上方 3D 玻璃档案查看其他工作日课表',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: Colors.white.withValues(alpha: 0.74),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ],
           ),
         ),
+      );
+    }
+
+    return Column(
+      children: [
+        for (var i = 0; i < courses.length; i++) ...[
+          if (i > 0) const SizedBox(height: 10),
+          _buildPocketCourseRow(
+            context,
+            controller,
+            courses[i],
+            highlighted: isViewingToday
+                ? courses[i].id == activeCourseId
+                : i == courses.length - 1,
+            isDone:
+                isViewingToday &&
+                !courses[i].cancelled &&
+                nowMin >= courses[i].minuteBoundsFor(controller.bells).$2,
+          ),
+        ],
       ],
     );
   }
 
-  Widget _buildHeroRingCard(
-    BuildContext context,
-    AppController controller,
-    LiveClassStatus status, {
-    required double dayProgress,
-    required int finishedCount,
-    required int totalToday,
-  }) {
-    final scheme = Theme.of(context).colorScheme;
-    final course = status.course;
-
-    final statusPill = switch (status.phase) {
-      ClassPhase.ongoing => '正在上课',
-      ClassPhase.upcoming => '下一节提醒',
-      ClassPhase.finished => '今日已完结',
-      ClassPhase.empty => '今日无课',
-    };
-
-    final ringCenter = switch (status.phase) {
-      ClassPhase.ongoing => '${status.remainingMinutes}m',
-      ClassPhase.upcoming => '${status.remainingMinutes}m',
-      ClassPhase.finished => '$finishedCount/$totalToday',
-      ClassPhase.empty => '空闲',
-    };
-
-    final ringSub = switch (status.phase) {
-      ClassPhase.ongoing => '距下课',
-      ClassPhase.upcoming => '距上课',
-      ClassPhase.finished => '已完成',
-      ClassPhase.empty => '今日',
-    };
-
-    return GlassCard(
-      enableBlur: controller.glassEffect,
-      radius: 26,
-      padding: const EdgeInsets.all(20),
-      onTap: widget.onOpenWeek,
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 9,
-                        vertical: 3.5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: scheme.primary.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            width: 6,
-                            height: 6,
-                            decoration: BoxDecoration(
-                              color: scheme.primary,
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                          const SizedBox(width: 5),
-                          Text(
-                            statusPill,
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w800,
-                              color: scheme.primary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (course != null) ...[
-                      const SizedBox(width: 8),
-                      Text(
-                        course.timeRangeFor(controller.bells),
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w600,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  course != null ? course.name : status.headline,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: -0.4,
-                    height: 1.2,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  course != null
-                      ? [
-                          if (course.room.isNotEmpty) course.room,
-                          if (course.teacher.isNotEmpty) course.teacher,
-                        ].join(' · ')
-                      : (controller.weather?.advice ?? status.detail),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: scheme.onSurfaceVariant,
-                    height: 1.35,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 14),
-          SizedBox(
-            width: 72,
-            height: 72,
-            child: CustomPaint(
-              painter: _RingGaugePainter(
-                progress: dayProgress,
-                color: scheme.primary,
-                track: scheme.primary.withValues(alpha: 0.13),
-                strokeWidth: 7,
-              ),
-              child: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      ringCenter,
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w900,
-                        color: scheme.primary,
-                      ),
-                    ),
-                    Text(
-                      ringSub,
-                      style: TextStyle(
-                        fontSize: 9.5,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildFloatingClassCard(
+  Widget _buildPocketCourseRow(
     BuildContext context,
     AppController controller,
     Course course, {
-    required int nowMin,
+    required bool highlighted,
+    required bool isDone,
   }) {
-    final (start, end) = course.minuteBoundsFor(controller.bells);
-    final isOngoing = !course.cancelled && nowMin >= start && nowMin < end;
-    final isDone = !course.cancelled && nowMin >= end;
-    final brightness = Theme.of(context).brightness;
-    final swatch = ZutAppTheme.swatchOf(course.colorIndex);
-    final scheme = Theme.of(context).colorScheme;
+    final (startMin, _) = course.minuteBoundsFor(controller.bells);
+    final startClock = formatClockMinutes(startMin);
+    final meta = [
+      if (course.room.isNotEmpty) course.room,
+      if (course.teacher.isNotEmpty) course.teacher,
+      '${course.startSection}-${course.endSection}节',
+    ].join(' · ');
 
-    return GlassCard(
-      enableBlur: controller.glassEffect,
-      radius: 20,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-      onTap: widget.onOpenWeek,
-      child: Row(
-        children: [
-          Container(
-            width: 58,
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [
-                  swatch.fill(brightness),
-                  swatch.fillEnd(brightness),
-                ],
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-              ),
-              borderRadius: BorderRadius.circular(14),
+    if (highlighted) {
+      return GestureDetector(
+        onTap: widget.onOpenWeek,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 12),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.16),
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: 0.28),
+              width: 0.9,
             ),
-            child: Column(
-              children: [
-                Text(
-                  formatClockMinutes(start),
-                  style: TextStyle(
-                    fontSize: 12.5,
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.20),
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: Text(
+                  '${course.startSection}-${course.endSection}',
+                  style: const TextStyle(
+                    fontSize: 11.5,
                     fontWeight: FontWeight.w800,
-                    color: swatch.ink(brightness),
+                    color: Colors.white,
                   ),
                 ),
-                Text(
-                  '${course.startSection}-${course.endSection}节',
-                  style: TextStyle(
-                    fontSize: 9.5,
-                    fontWeight: FontWeight.w700,
-                    color: swatch.ink(brightness).withValues(alpha: 0.78),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: Text(
-                        course.cancelled
-                            ? '${course.name}（停课）'
-                            : course.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w800,
-                          color: isDone ? scheme.onSurfaceVariant : null,
-                          decoration: course.cancelled
-                              ? TextDecoration.lineThrough
-                              : null,
-                        ),
+                    Text(
+                      course.cancelled
+                          ? '${course.name}（停课）'
+                          : course.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white,
+                        decoration: course.cancelled
+                            ? TextDecoration.lineThrough
+                            : null,
                       ),
                     ),
-                    if (isOngoing)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: swatch.accent,
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: const Text(
-                          '进行中',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 9.5,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
+                    const SizedBox(height: 2),
+                    Text(
+                      meta,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: Colors.white.withValues(alpha: 0.78),
                       ),
+                    ),
                   ],
                 ),
-                const SizedBox(height: 5),
-                Row(
-                  children: [
-                    if (course.room.isNotEmpty) ...[
-                      Icon(
-                        Icons.place_outlined,
-                        size: 13.5,
-                        color: swatch.accent,
-                      ),
-                      const SizedBox(width: 3),
-                      Expanded(
-                        child: Text(
-                          [
-                            course.room,
-                            if (course.teacher.isNotEmpty) course.teacher,
-                          ].join(' · '),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
-                    ] else if (course.teacher.isNotEmpty)
-                      Text(
-                        course.teacher,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                  ],
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 9,
+                  vertical: 4.5,
                 ),
-              ],
-            ),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.18),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.18),
+                    width: 0.7,
+                  ),
+                ),
+                child: Text(
+                  startClock,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.white,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ],
           ),
-        ],
-      ),
-    );
-  }
+        ),
+      );
+    }
 
-  /// Strictly equal-height Bento row via IntrinsicHeight.
-  Widget _buildSymmetricBentoRow(
-    BuildContext context,
-    AppController controller,
-    List<Course> tomorrowCourses,
-  ) {
-    final elec = controller.electricity;
-    final latest = elec.latest;
-    final daysLeft = elec.estimatedDaysLeft(now: _now);
-    final scheme = Theme.of(context).colorScheme;
-    final isLow = elec.isLow;
-    final kwhRatio = latest == null ? 0.0 : (latest.kwh / 100.0).clamp(0.08, 1.0);
-
-    final nextEvents = ZutAcademicCalendar.officialEvents
-        .where((e) => e.daysUntil(_now) >= 0)
-        .toList()
-      ..sort((a, b) => a.date.compareTo(b.date));
-    final nextEv = nextEvents.isEmpty ? null : nextEvents.first;
-
-    return IntrinsicHeight(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(
-            child: GlassCard(
-              enableBlur: controller.glassEffect,
-              radius: 22,
-              padding: const EdgeInsets.all(16),
-              onTap: widget.onOpenElectricity,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Row(
-                    children: [
-                      Icon(
-                        Icons.bolt_rounded,
-                        size: 16,
-                        color: isLow ? scheme.error : scheme.primary,
-                      ),
-                      const SizedBox(width: 4),
-                      Expanded(
-                        child: Text(
-                          elec.roomNo.isEmpty ? '宿舍电量' : elec.roomLabel,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      SizedBox(
-                        width: 44,
-                        height: 44,
-                        child: CustomPaint(
-                          painter: _RingGaugePainter(
-                            progress: kwhRatio,
-                            color: isLow ? scheme.error : scheme.primary,
-                            track: scheme.outlineVariant.withValues(alpha: 0.3),
-                            strokeWidth: 5,
-                          ),
-                          child: Center(
-                            child: Text(
-                              latest == null
-                                  ? '--'
-                                  : latest.kwh.toStringAsFixed(0),
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w900,
-                                color: isLow ? scheme.error : scheme.primary,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              latest == null
-                                  ? '未记录'
-                                  : '${latest.kwh.toStringAsFixed(1)} 度',
-                              style: const TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w900,
-                              ),
-                            ),
-                            Text(
-                              daysLeft == null
-                                  ? '点击录入'
-                                  : '约用 ${daysLeft.toStringAsFixed(0)} 天',
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: scheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+    return GestureDetector(
+      onTap: widget.onOpenWeek,
+      behavior: HitTestBehavior.opaque,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+        child: Row(
+          children: [
+            Container(
+              width: 34,
+              height: 34,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(11),
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.20),
+                  width: 0.75,
+                ),
+              ),
+              child: Icon(
+                isDone ? Icons.check_rounded : Icons.description_outlined,
+                size: 16,
+                color: Colors.white.withValues(alpha: isDone ? 0.65 : 0.92),
               ),
             ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: GlassCard(
-              enableBlur: controller.glassEffect,
-              radius: 22,
-              padding: const EdgeInsets.all(16),
-              onTap: widget.onOpenWeek,
+            const SizedBox(width: 12),
+            Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Row(
-                    children: [
-                      Icon(
-                        Icons.event_outlined,
-                        size: 15,
-                        color: scheme.primary,
-                      ),
-                      const SizedBox(width: 5),
-                      Text(
-                        '明日 ${tomorrowCourses.length} 节课',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  if (nextEv != null)
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.baseline,
-                      textBaseline: TextBaseline.alphabetic,
-                      children: [
-                        Text(
-                          '${nextEv.daysUntil(_now)}',
-                          style: TextStyle(
-                            fontSize: 28,
-                            fontWeight: FontWeight.w900,
-                            color: scheme.primary,
-                            height: 1.0,
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        Expanded(
-                          child: Text(
-                            '天后 ${nextEv.title}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ],
-                    )
-                  else
-                    const Text(
-                      '新学期加油',
-                      style: TextStyle(fontWeight: FontWeight.w800),
-                    ),
-                  const SizedBox(height: 4),
                   Text(
-                    tomorrowCourses.isEmpty
-                        ? '明天全天无课'
-                        : '首节：${tomorrowCourses.first.name}',
+                    course.cancelled ? '${course.name}（停课）' : course.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w500,
+                      color: Colors.white.withValues(alpha: isDone ? 0.62 : 0.96),
+                      decoration: course.cancelled
+                          ? TextDecoration.lineThrough
+                          : null,
+                    ),
+                  ),
+                  const SizedBox(height: 1.5),
+                  Text(
+                    meta,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 11,
-                      color: scheme.onSurfaceVariant,
+                      color: Colors.white.withValues(alpha: 0.66),
                     ),
                   ),
                 ],
               ),
             ),
-          ),
-        ],
+            Text(
+              startClock,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w500,
+                color: Colors.white.withValues(alpha: 0.78),
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildMinimalCatBar(BuildContext context, AppController controller) {
+  Widget _buildSubtleCatBar(BuildContext context, AppController controller) {
     final scheme = Theme.of(context).colorScheme;
     return GlassCard(
       enableBlur: controller.glassEffect,
       radius: 18,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       onTap: controller.petCat,
       child: Row(
         children: [
-          Container(
-            width: 28,
-            height: 28,
-            decoration: BoxDecoration(
-              color: const Color(0xFFFFF0DD),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: const Center(
-              child: Text('🐱', style: TextStyle(fontSize: 15)),
-            ),
-          ),
-          const SizedBox(width: 10),
+          Icon(Icons.pets_rounded, size: 15, color: scheme.primary),
+          const SizedBox(width: 8),
           Expanded(
             child: Text(
               controller.catMessage,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w500,
+                color: scheme.onSurface.withValues(alpha: 0.85),
+              ),
             ),
           ),
           const SizedBox(width: 8),
           Text(
-            '♥ ${controller.catPets}',
+            '摸摸 ${controller.catPets}',
             style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w800,
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
               color: scheme.primary,
             ),
           ),
@@ -869,47 +783,4 @@ class _TodayScreenState extends State<TodayScreen> {
       ),
     );
   }
-}
-
-class _RingGaugePainter extends CustomPainter {
-  const _RingGaugePainter({
-    required this.progress,
-    required this.color,
-    required this.track,
-    required this.strokeWidth,
-  });
-
-  final double progress;
-  final Color color;
-  final Color track;
-  final double strokeWidth;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final center = Offset(size.width / 2, size.height / 2);
-    final radius = (math.min(size.width, size.height) - strokeWidth) / 2;
-    final trackPaint = Paint()
-      ..color = track
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeWidth;
-    canvas.drawCircle(center, radius, trackPaint);
-
-    final sweep = 2 * math.pi * progress.clamp(0.03, 1.0);
-    final fgPaint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeWidth
-      ..strokeCap = StrokeCap.round;
-    canvas.drawArc(
-      Rect.fromCircle(center: center, radius: radius),
-      -math.pi / 2,
-      sweep,
-      false,
-      fgPaint,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant _RingGaugePainter oldDelegate) =>
-      oldDelegate.progress != progress || oldDelegate.color != color;
 }

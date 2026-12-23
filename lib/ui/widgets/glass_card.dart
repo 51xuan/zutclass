@@ -4,19 +4,22 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../theme/app_theme.dart';
 
-/// Clean luminous frosted card (crisp pure white in light mode, rich dark slate
-/// in dark mode — never muddy gray).
+/// Specular liquid-glass surface:
+/// - Dark mode: smoked obsidian translucent glass with subtle 1px top-left
+///   specular highlight rim and optional emerald ambient glow.
+/// - Light mode: crisp pure-white frosted glass.
 class GlassCard extends StatelessWidget {
   const GlassCard({
     super.key,
     required this.child,
     this.padding = const EdgeInsets.all(18),
     this.radius = 24,
-    this.blur = 12,
+    this.blur = 14,
     this.opacity,
     this.tint,
     this.onTap,
     this.enableBlur = true,
+    this.emeraldGlow = false,
   });
 
   final Widget child;
@@ -27,27 +30,45 @@ class GlassCard extends StatelessWidget {
   final Color? tint;
   final VoidCallback? onTap;
   final bool enableBlur;
+  final bool emeraldGlow;
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final baseColor = tint ?? (isDark ? const Color(0xFF171D28) : Colors.white);
+    final accent = Theme.of(context).colorScheme.primary;
+    final baseColor =
+        tint ?? (isDark ? const Color(0xFF131815) : Colors.white);
     final fillAlpha = opacity ?? (isDark ? 0.78 : 0.88);
-    final borderColor = isDark
-        ? Colors.white.withValues(alpha: 0.09)
-        : Colors.white.withValues(alpha: 0.92);
+    final borderColor = emeraldGlow
+        ? accent.withValues(alpha: isDark ? 0.42 : 0.35)
+        : (isDark
+              ? Colors.white.withValues(alpha: 0.12)
+              : Colors.white.withValues(alpha: 0.92));
 
     Widget content = Container(
       decoration: BoxDecoration(
-        color: baseColor.withValues(alpha: fillAlpha),
+        gradient: isDark
+            ? LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  Color.lerp(baseColor, Colors.white, 0.045)!
+                      .withValues(alpha: (fillAlpha + 0.05).clamp(0.0, 1.0)),
+                  baseColor.withValues(alpha: fillAlpha),
+                ],
+              )
+            : null,
+        color: isDark ? null : baseColor.withValues(alpha: fillAlpha),
         borderRadius: BorderRadius.circular(radius),
-        border: Border.all(color: borderColor, width: 1.0),
+        border: Border.all(color: borderColor, width: 0.95),
         boxShadow: [
           BoxShadow(
-            color: (isDark ? Colors.black : const Color(0xFF4A628A)).withValues(
-              alpha: isDark ? 0.28 : 0.065,
-            ),
-            blurRadius: 20,
+            color: emeraldGlow
+                ? accent.withValues(alpha: isDark ? 0.18 : 0.14)
+                : (isDark ? Colors.black : const Color(0xFF4A628A)).withValues(
+                    alpha: isDark ? 0.45 : 0.065,
+                  ),
+            blurRadius: emeraldGlow ? 26 : 20,
             offset: const Offset(0, 8),
           ),
         ],
@@ -77,34 +98,38 @@ class GlassCard extends StatelessWidget {
   }
 }
 
-/// Curated procedural aesthetic wallpaper canvas (clean luminous gradients &
-/// stationery grid — zero dingy gray haze).
+/// Curated procedural aesthetic wallpaper canvas.
+/// `obsidianMatrix` delivers the deep pitch-black precision dot-matrix canvas
+/// with atmospheric emerald subsurface glow from the Dark Luxury Glass Archive.
 class ZutBackdropCanvas extends StatelessWidget {
   const ZutBackdropCanvas({
     super.key,
     required this.preset,
     required this.brightness,
+    this.accentColor = const Color(0xFF22E57A),
   });
 
   final ZutBackdropPreset preset;
   final Brightness brightness;
+  final Color accentColor;
 
   @override
   Widget build(BuildContext context) {
     final isDark = brightness == Brightness.dark;
-    if (isDark && preset != ZutBackdropPreset.midnightMesh) {
+    if (preset == ZutBackdropPreset.obsidianMatrix ||
+        (isDark && preset != ZutBackdropPreset.midnightMesh)) {
       return CustomPaint(
-        painter: _MeshBackdropPainter(
-          base: const Color(0xFF0B0F17),
-          orb1: const Color(0xFF1D3564),
-          orb2: const Color(0xFF281C4B),
-          orb3: const Color(0xFF11383A),
-          grid: false,
+        painter: _ObsidianDotMatrixPainter(
+          accent: accentColor,
+          lightVariant: !isDark && preset != ZutBackdropPreset.obsidianMatrix,
         ),
       );
     }
 
     return switch (preset) {
+      ZutBackdropPreset.obsidianMatrix => CustomPaint(
+        painter: _ObsidianDotMatrixPainter(accent: accentColor),
+      ),
       ZutBackdropPreset.purePearl => const ColoredBox(color: Color(0xFFF6F8FC)),
       ZutBackdropPreset.auroraBlue => CustomPaint(
         painter: _MeshBackdropPainter(
@@ -144,15 +169,106 @@ class ZutBackdropCanvas extends StatelessWidget {
       ),
       ZutBackdropPreset.midnightMesh => CustomPaint(
         painter: _MeshBackdropPainter(
-          base: const Color(0xFF0B101B),
-          orb1: const Color(0xFF1D3E78),
-          orb2: const Color(0xFF3A1F66),
-          orb3: const Color(0xFF124752),
+          base: const Color(0xFF070A11),
+          orb1: const Color(0xFF153263),
+          orb2: const Color(0xFF2B184F),
+          orb3: const Color(0xFF0D383D),
           grid: false,
         ),
       ),
     };
   }
+}
+
+class _ObsidianDotMatrixPainter extends CustomPainter {
+  const _ObsidianDotMatrixPainter({
+    required this.accent,
+    this.lightVariant = false,
+  });
+
+  final Color accent;
+  final bool lightVariant;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    // Deep carbon-obsidian base
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: lightVariant
+              ? const [Color(0xFFF5F8F6), Color(0xFFEDF3F0)]
+              : const [Color(0xFF060908), Color(0xFF040605), Color(0xFF070C09)],
+        ).createShader(rect),
+    );
+
+    if (!lightVariant) {
+      // Subtle atmospheric emerald subsurface glow behind the 3D glass fan
+      final heroGlow = Paint()
+        ..shader = RadialGradient(
+          colors: [
+            accent.withValues(alpha: 0.14),
+            accent.withValues(alpha: 0.04),
+            Colors.transparent,
+          ],
+          stops: const [0.0, 0.46, 1.0],
+        ).createShader(
+          Rect.fromCircle(
+            center: Offset(size.width * 0.56, size.height * 0.28),
+            radius: size.width * 0.72,
+          ),
+        );
+      canvas.drawRect(rect, heroGlow);
+
+      // Faint deep emerald floor glow near bottom pocket
+      final bottomGlow = Paint()
+        ..shader = RadialGradient(
+          colors: [
+            accent.withValues(alpha: 0.09),
+            Colors.transparent,
+          ],
+        ).createShader(
+          Rect.fromCircle(
+            center: Offset(size.width * 0.5, size.height * 0.82),
+            radius: size.width * 0.68,
+          ),
+        );
+      canvas.drawRect(rect, bottomGlow);
+    }
+
+    // Precision micro dot-matrix pattern
+    final dotPaint = Paint()
+      ..color = lightVariant
+          ? const Color(0xFF14281E).withValues(alpha: 0.09)
+          : const Color(0xFF9ACBB0).withValues(alpha: 0.11);
+    const step = 18.0;
+    for (double y = 10; y < size.height; y += step) {
+      for (double x = 10; x < size.width; x += step) {
+        canvas.drawCircle(Offset(x, y), 0.9, dotPaint);
+      }
+    }
+
+    // Edge vignette so outer edges melt cleanly into obsidian void
+    if (!lightVariant) {
+      final vignette = Paint()
+        ..shader = RadialGradient(
+          radius: 0.95,
+          colors: [
+            Colors.transparent,
+            const Color(0xFF020303).withValues(alpha: 0.52),
+          ],
+          stops: const [0.55, 1.0],
+        ).createShader(rect);
+      canvas.drawRect(rect, vignette);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _ObsidianDotMatrixPainter oldDelegate) =>
+      oldDelegate.accent != accent || oldDelegate.lightVariant != lightVariant;
 }
 
 class _MeshBackdropPainter extends CustomPainter {

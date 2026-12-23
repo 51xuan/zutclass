@@ -51,6 +51,7 @@ class AppController extends ChangeNotifier {
   static const _kCatPets = 'zut_cat_pets';
   static const _kUserNick = 'zut_user_nick';
   static const _kHasSeeded = 'zut_has_seeded_v1';
+  static const _kAppliedLiquidGlassV3 = 'zut_applied_liquid_glass_v3';
 
   SharedPreferences? _prefs;
   bool _ready = false;
@@ -59,13 +60,13 @@ class AppController extends ChangeNotifier {
   ZutCampus _campus = ZutCampus.longhu;
   ZutCampus get campus => _campus;
 
-  ZutPalette _palette = ZutPalette.skyBlue;
+  ZutPalette _palette = ZutPalette.obsidianEmerald;
   ZutPalette get palette => _palette;
 
-  ZutBackdropPreset _backdropPreset = ZutBackdropPreset.auroraBlue;
+  ZutBackdropPreset _backdropPreset = ZutBackdropPreset.obsidianMatrix;
   ZutBackdropPreset get backdropPreset => _backdropPreset;
 
-  ThemeMode _themeMode = ThemeMode.system;
+  ThemeMode _themeMode = ThemeMode.dark;
   ThemeMode get themeMode => _themeMode;
 
   DateTime _semesterStart = DateTime(2026, 9, 7);
@@ -175,12 +176,24 @@ class AppController extends ChangeNotifier {
     final p = _prefs!;
 
     _campus = ZutCampus.fromName(p.getString(_kCampus));
-    _palette = ZutPalette.fromName(p.getString(_kPalette));
-    _backdropPreset = ZutBackdropPreset.fromName(p.getString(_kBackdropPreset));
-    _themeMode = ThemeMode.values.firstWhere(
-      (m) => m.name == p.getString(_kThemeMode),
-      orElse: () => ThemeMode.system,
-    );
+    if (p.getBool(_kAppliedLiquidGlassV3) != true) {
+      _palette = ZutPalette.obsidianEmerald;
+      _backdropPreset = ZutBackdropPreset.obsidianMatrix;
+      _themeMode = ThemeMode.dark;
+      await p.setString(_kPalette, _palette.name);
+      await p.setString(_kBackdropPreset, _backdropPreset.name);
+      await p.setString(_kThemeMode, _themeMode.name);
+      await p.setBool(_kAppliedLiquidGlassV3, true);
+    } else {
+      _palette = ZutPalette.fromName(p.getString(_kPalette));
+      _backdropPreset = ZutBackdropPreset.fromName(
+        p.getString(_kBackdropPreset),
+      );
+      _themeMode = ThemeMode.values.firstWhere(
+        (m) => m.name == p.getString(_kThemeMode),
+        orElse: () => ThemeMode.dark,
+      );
+    }
 
     final startRaw = p.getString(_kSemesterStart);
     if (startRaw != null) {

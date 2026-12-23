@@ -17,19 +17,34 @@ import '../widgets/glass_card.dart';
 import 'semester_stats_screen.dart';
 
 class StudyScreen extends StatefulWidget {
-  const StudyScreen({super.key});
+  const StudyScreen({
+    super.key,
+    this.initialSubTab = 0,
+    this.onSubTabChanged,
+  });
+
+  final int initialSubTab;
+  final ValueChanged<int>? onSubTabChanged;
 
   @override
   State<StudyScreen> createState() => _StudyScreenState();
 }
 
 class _StudyScreenState extends State<StudyScreen> {
-  int _segment = 0; // 0: grades/GPA, 1: exams & tasks, 2: calendar, 3: friends
+  late int _segment = widget.initialSubTab; // 0: grades/GPA, 1: exams & tasks, 2: calendar, 3: friends
   bool _onlyExams = false;
   int? _friendWeek;
   final Set<String> _selectedFriendIds = {};
   double _simCredits = 18.0;
   double _simGpa = 3.8;
+
+  @override
+  void didUpdateWidget(covariant StudyScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialSubTab != oldWidget.initialSubTab) {
+      _segment = widget.initialSubTab;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -82,7 +97,10 @@ class _StudyScreenState extends State<StudyScreen> {
                   ChoiceChip(
                     label: Text(item.$2),
                     selected: _segment == item.$1,
-                    onSelected: (_) => setState(() => _segment = item.$1),
+                    onSelected: (_) {
+                      setState(() => _segment = item.$1);
+                      widget.onSubTabChanged?.call(item.$1);
+                    },
                   ),
                   const SizedBox(width: 8),
                 ],

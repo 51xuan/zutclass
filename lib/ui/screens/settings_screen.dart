@@ -109,7 +109,9 @@ class SettingsScreen extends StatelessWidget {
                         ChoiceChip(
                           avatar: CircleAvatar(
                             radius: 9,
-                            backgroundColor: p.light.accent,
+                            backgroundColor: p
+                                .resolve(Theme.of(context).brightness)
+                                .accent,
                           ),
                           label: Text(p.shortLabel),
                           selected: controller.palette == p,

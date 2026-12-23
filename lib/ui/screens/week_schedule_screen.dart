@@ -1154,18 +1154,35 @@ class _WeekGridPage extends StatelessWidget {
                                   child: Row(
                                     children: [
                                       Container(
-                                        width: 6.5,
-                                        height: 6.5,
+                                        width: 7,
+                                        height: 7,
                                         decoration: BoxDecoration(
                                           color: scheme.primary,
                                           shape: BoxShape.circle,
+                                          boxShadow: [
+                                            BoxShadow(
+                                              color: scheme.primary.withValues(
+                                                alpha: 0.8,
+                                              ),
+                                              blurRadius: 8,
+                                            ),
+                                          ],
                                         ),
                                       ),
                                       Expanded(
                                         child: Container(
-                                          height: 1.6,
-                                          color: scheme.primary.withValues(
-                                            alpha: 0.85,
+                                          height: 1.8,
+                                          decoration: BoxDecoration(
+                                            color: scheme.primary.withValues(
+                                              alpha: 0.9,
+                                            ),
+                                            boxShadow: [
+                                              BoxShadow(
+                                                color: scheme.primary
+                                                    .withValues(alpha: 0.55),
+                                                blurRadius: 6,
+                                              ),
+                                            ],
                                           ),
                                         ),
                                       ),
@@ -1234,24 +1251,45 @@ class _WeekGridPage extends StatelessWidget {
             borderRadius: BorderRadius.circular(cardRadius),
             border: Border.all(
               color: isGhost
-                  ? scheme.outlineVariant.withValues(alpha: 0.45)
-                  : Colors.white.withValues(alpha: isDark ? 0.12 : 0.7),
-              width: 0.9,
+                  ? scheme.outlineVariant.withValues(alpha: 0.35)
+                  : (isDark
+                        ? swatch.accent.withValues(alpha: 0.42)
+                        : Colors.white.withValues(alpha: 0.72)),
+              width: isDark ? 0.95 : 0.9,
             ),
             boxShadow: isGhost
                 ? null
                 : [
                     BoxShadow(
                       color: swatch.accent.withValues(
-                        alpha: isDark ? 0.18 : 0.12,
+                        alpha: isDark ? 0.20 : 0.12,
                       ),
-                      blurRadius: 10,
+                      blurRadius: isDark ? 14 : 10,
                       offset: const Offset(0, 4),
                     ),
                   ],
           ),
           child: Stack(
             children: [
+              if (!isGhost && isDark)
+                Positioned(
+                  left: 0,
+                  top: 6,
+                  bottom: 6,
+                  width: 2.6,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: swatch.accent,
+                      borderRadius: BorderRadius.circular(4),
+                      boxShadow: [
+                        BoxShadow(
+                          color: swatch.accent.withValues(alpha: 0.75),
+                          blurRadius: 6,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               Padding(
                 padding: EdgeInsets.symmetric(
                   horizontal: isWide ? 6.5 : 4.5,
@@ -1377,19 +1415,27 @@ class _DayHeaderCell extends StatelessWidget {
         ),
         const SizedBox(height: 3),
         Container(
-          width: 26,
+          width: 28,
           height: 22,
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: isToday ? scheme.primary : Colors.transparent,
             borderRadius: BorderRadius.circular(11),
+            boxShadow: isToday
+                ? [
+                    BoxShadow(
+                      color: scheme.primary.withValues(alpha: 0.52),
+                      blurRadius: 10,
+                    ),
+                  ]
+                : null,
           ),
           child: Text(
             '${date.day}',
             style: TextStyle(
               fontSize: 11,
-              fontWeight: isToday ? FontWeight.w900 : FontWeight.w600,
-              color: isToday ? Colors.white : scheme.onSurface,
+              fontWeight: isToday ? FontWeight.w800 : FontWeight.w600,
+              color: isToday ? scheme.onPrimary : scheme.onSurface,
             ),
           ),
         ),
