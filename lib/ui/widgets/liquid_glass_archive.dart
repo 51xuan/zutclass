@@ -622,9 +622,10 @@ class _GlassFolderArcCarouselState extends State<GlassFolderArcCarousel>
                             decoration: BoxDecoration(
                               color: i == activeIdx
                                   ? accent
-                                  : Colors.white.withValues(
-                                      alpha: isDark ? 0.20 : 0.35,
-                                    ),
+                                  : (isDark
+                                            ? Colors.white
+                                            : const Color(0xFF15291E))
+                                        .withValues(alpha: 0.22),
                               borderRadius: BorderRadius.circular(999),
                               boxShadow: i == activeIdx
                                   ? [
@@ -659,11 +660,11 @@ class _GlassFolderArcCarouselState extends State<GlassFolderArcCarousel>
     final dx = index - _position;
     final absDx = dx.abs();
     final isFocused = absDx < 0.48;
-    const cardW = 104.0;
+    const cardW = 98.0;
     const cardH = 148.0;
 
     // Fan geometry: gentle curved arc with realistic 3D Y-rotation and depth fade
-    final translateX = dx * 48.0;
+    final translateX = dx * 52.0;
     final translateY = 44.0 + absDx * absDx * 2.8 - (isFocused ? 8.0 : 0.0);
     final scale = (1.06 - absDx * 0.075).clamp(0.72, 1.08);
     final rotateY = (-0.52 + dx * 0.075).clamp(-0.78, -0.22);
@@ -809,8 +810,12 @@ class _GlassFolderLeafPainter extends CustomPainter {
     // 3D depth cast shadow
     canvas.drawShadow(
       path,
-      isEmerald ? accent.withValues(alpha: 0.65) : Colors.black,
-      isEmerald ? 18 : 10,
+      isEmerald
+          ? accent.withValues(alpha: isDark ? 0.65 : 0.42)
+          : (isDark
+                ? Colors.black
+                : const Color(0xFF153022).withValues(alpha: 0.28)),
+      isEmerald ? (isDark ? 18 : 12) : (isDark ? 10 : 6),
       true,
     );
 
@@ -822,10 +827,10 @@ class _GlassFolderLeafPainter extends CustomPainter {
         colors: isEmerald
             ? [
                 Color.lerp(accent, const Color(0xFF9BFFCA), 0.25)!
-                    .withValues(alpha: 0.92),
-                accent.withValues(alpha: 0.88),
-                Color.lerp(accent, const Color(0xFF063D20), 0.68)!
                     .withValues(alpha: 0.94),
+                accent.withValues(alpha: 0.90),
+                Color.lerp(accent, const Color(0xFF063D20), 0.62)!
+                    .withValues(alpha: 0.95),
               ]
             : isDark
             ? [
@@ -835,9 +840,9 @@ class _GlassFolderLeafPainter extends CustomPainter {
                 const Color(0xFF2B332F).withValues(alpha: 0.72),
               ]
             : [
-                const Color(0xFFFFFFFF).withValues(alpha: 0.92),
-                const Color(0xFFDCE5E0).withValues(alpha: 0.84),
-                const Color(0xFFB8C7BF).withValues(alpha: 0.82),
+                const Color(0xFFFFFFFF).withValues(alpha: 0.94),
+                const Color(0xFFE5EFEA).withValues(alpha: 0.88),
+                const Color(0xFFC8DBD2).withValues(alpha: 0.84),
               ],
       ).createShader(rect);
     canvas.drawPath(path, bodyPaint);
@@ -936,12 +941,15 @@ class _FrostedHudOverlay extends StatelessWidget {
               ),
               borderRadius: BorderRadius.circular(20),
               border: Border.all(
-                color: Colors.white.withValues(alpha: isDark ? 0.34 : 0.88),
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.34)
+                    : const Color(0xFF143524).withValues(alpha: 0.14),
                 width: 1.0,
               ),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withValues(alpha: isDark ? 0.38 : 0.08),
+                  color: (isDark ? Colors.black : const Color(0xFF153826))
+                      .withValues(alpha: isDark ? 0.38 : 0.10),
                   blurRadius: 20,
                   offset: const Offset(0, 10),
                 ),
@@ -1189,10 +1197,10 @@ class FolderTimelineCard extends StatelessWidget {
                     ),
                     child: Text(
                       activePhaseLabel,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w700,
-                        color: Color(0xFF041A0D),
+                        color: isDark ? const Color(0xFF041A0D) : Colors.white,
                       ),
                     ),
                   ),
@@ -1326,7 +1334,7 @@ class _IridescentFolderCardPainter extends CustomPainter {
       const Radius.circular(r),
     );
 
-    // Subtle dark glass outer shell
+    // Subtle dark glass outer shell (or porcelain folder backplate in light mode)
     canvas.drawRRect(
       outerRect,
       Paint()
@@ -1335,7 +1343,7 @@ class _IridescentFolderCardPainter extends CustomPainter {
           end: Alignment.bottomRight,
           colors: isDark
               ? const [Color(0xFF161A18), Color(0xFF0E1210), Color(0xFF151917)]
-              : const [Color(0xFFFFFFFF), Color(0xFFF3F7F5)],
+              : const [Color(0xFFE4EEE9), Color(0xFFDCE8E2), Color(0xFFEAF2EE)],
         ).createShader(Offset.zero & size),
     );
 
@@ -1406,26 +1414,32 @@ class _IridescentFolderCardPainter extends CustomPainter {
       folderPath,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 0.9
+        ..strokeWidth = 0.95
         ..shader = LinearGradient(
-          colors: [
-            Colors.white.withValues(alpha: isDark ? 0.22 : 0.7),
-            Colors.white.withValues(alpha: isDark ? 0.07 : 0.2),
-            accent.withValues(alpha: isDark ? 0.22 : 0.15),
-          ],
+          colors: isDark
+              ? [
+                  Colors.white.withValues(alpha: 0.22),
+                  Colors.white.withValues(alpha: 0.07),
+                  accent.withValues(alpha: 0.22),
+                ]
+              : [
+                  Colors.white.withValues(alpha: 0.95),
+                  const Color(0xFF153826).withValues(alpha: 0.12),
+                  accent.withValues(alpha: 0.24),
+                ],
         ).createShader(Offset.zero & size),
     );
 
     canvas.restore();
 
-    // Outer 1px obsidian rim
+    // Outer 1px obsidian / porcelain rim
     canvas.drawRRect(
       outerRect,
       Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 0.95
-        ..color = (isDark ? Colors.white : Colors.black).withValues(
-          alpha: isDark ? 0.13 : 0.07,
+        ..color = (isDark ? Colors.white : const Color(0xFF153826)).withValues(
+          alpha: isDark ? 0.13 : 0.10,
         ),
     );
   }

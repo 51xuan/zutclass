@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:ui';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -113,7 +114,19 @@ class _MainShellState extends State<MainShell> {
       const SettingsScreen(),
     ];
 
-    return Stack(
+    final overlayStyle = brightness == Brightness.dark
+        ? SystemUiOverlayStyle.light.copyWith(
+            statusBarColor: Colors.transparent,
+            systemNavigationBarColor: Colors.transparent,
+          )
+        : SystemUiOverlayStyle.dark.copyWith(
+            statusBarColor: Colors.transparent,
+            systemNavigationBarColor: Colors.transparent,
+          );
+
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: overlayStyle,
+      child: Stack(
       children: [
         Positioned.fill(
           child: ZutBackdropCanvas(
@@ -175,6 +188,7 @@ class _MainShellState extends State<MainShell> {
               : _buildObsidianGlassDock(context, controller),
         ),
       ],
+      ),
     );
   }
 

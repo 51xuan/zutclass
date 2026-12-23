@@ -5,8 +5,8 @@ import 'package:material_ui/material_ui.dart';
 /// Defaults to `obsidianMatrix` — deep black precision dot-matrix canvas with
 /// subtle emerald subsurface glow inspired by dark luxury liquid glass UI.
 enum ZutBackdropPreset {
-  obsidianMatrix('暗黑点阵'),
-  midnightMesh('静谧深空'),
+  obsidianMatrix('精密点阵'),
+  midnightMesh('星云渐变'),
   auroraBlue('极光晴蓝'),
   mintMist('薄荷晨雾'),
   sunsetPeach('晚霞蜜桃'),

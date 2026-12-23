@@ -116,19 +116,30 @@ class ZutBackdropCanvas extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = brightness == Brightness.dark;
-    if (preset == ZutBackdropPreset.obsidianMatrix ||
-        (isDark && preset != ZutBackdropPreset.midnightMesh)) {
+    if (preset == ZutBackdropPreset.obsidianMatrix) {
       return CustomPaint(
         painter: _ObsidianDotMatrixPainter(
           accent: accentColor,
-          lightVariant: !isDark && preset != ZutBackdropPreset.obsidianMatrix,
+          lightVariant: !isDark,
+        ),
+      );
+    }
+
+    if (isDark && preset != ZutBackdropPreset.midnightMesh) {
+      return CustomPaint(
+        painter: _ObsidianDotMatrixPainter(
+          accent: accentColor,
+          lightVariant: false,
         ),
       );
     }
 
     return switch (preset) {
       ZutBackdropPreset.obsidianMatrix => CustomPaint(
-        painter: _ObsidianDotMatrixPainter(accent: accentColor),
+        painter: _ObsidianDotMatrixPainter(
+          accent: accentColor,
+          lightVariant: !isDark,
+        ),
       ),
       ZutBackdropPreset.purePearl => const ColoredBox(color: Color(0xFFF6F8FC)),
       ZutBackdropPreset.auroraBlue => CustomPaint(
@@ -168,13 +179,21 @@ class ZutBackdropCanvas extends StatelessWidget {
         ),
       ),
       ZutBackdropPreset.midnightMesh => CustomPaint(
-        painter: _MeshBackdropPainter(
-          base: const Color(0xFF070A11),
-          orb1: const Color(0xFF153263),
-          orb2: const Color(0xFF2B184F),
-          orb3: const Color(0xFF0D383D),
-          grid: false,
-        ),
+        painter: isDark
+            ? const _MeshBackdropPainter(
+                base: Color(0xFF070A11),
+                orb1: Color(0xFF153263),
+                orb2: Color(0xFF2B184F),
+                orb3: Color(0xFF0D383D),
+                grid: false,
+              )
+            : const _MeshBackdropPainter(
+                base: Color(0xFFF4F7FC),
+                orb1: Color(0xFFD0E3FF),
+                orb2: Color(0xFFE3D8FF),
+                orb3: Color(0xFFCCF2EC),
+                grid: false,
+              ),
       ),
     };
   }
@@ -192,7 +211,7 @@ class _ObsidianDotMatrixPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
-    // Deep carbon-obsidian base
+    // Deep carbon-obsidian base (dark) or porcelain-alabaster silk (light)
     canvas.drawRect(
       rect,
       Paint()
@@ -200,12 +219,29 @@ class _ObsidianDotMatrixPainter extends CustomPainter {
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: lightVariant
-              ? const [Color(0xFFF5F8F6), Color(0xFFEDF3F0)]
+              ? const [Color(0xFFF3F7F5), Color(0xFFEBF2EE), Color(0xFFF2F6F4)]
               : const [Color(0xFF060908), Color(0xFF040605), Color(0xFF070C09)],
         ).createShader(rect),
     );
 
-    if (!lightVariant) {
+    if (lightVariant) {
+      // Soft translucent emerald-mint optical mist behind the 3D glass fan
+      final heroGlow = Paint()
+        ..shader = RadialGradient(
+          colors: [
+            accent.withValues(alpha: 0.14),
+            accent.withValues(alpha: 0.04),
+            Colors.transparent,
+          ],
+          stops: const [0.0, 0.5, 1.0],
+        ).createShader(
+          Rect.fromCircle(
+            center: Offset(size.width * 0.58, size.height * 0.25),
+            radius: size.width * 0.72,
+          ),
+        );
+      canvas.drawRect(rect, heroGlow);
+    } else {
       // Subtle atmospheric emerald subsurface glow behind the 3D glass fan
       final heroGlow = Paint()
         ..shader = RadialGradient(
@@ -242,7 +278,7 @@ class _ObsidianDotMatrixPainter extends CustomPainter {
     // Precision micro dot-matrix pattern
     final dotPaint = Paint()
       ..color = lightVariant
-          ? const Color(0xFF14281E).withValues(alpha: 0.09)
+          ? const Color(0xFF153324).withValues(alpha: 0.11)
           : const Color(0xFF9ACBB0).withValues(alpha: 0.11);
     const step = 18.0;
     for (double y = 10; y < size.height; y += step) {
