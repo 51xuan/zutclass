@@ -1,7 +1,38 @@
 <?xml version="1.0" encoding="utf-8"?>
-<shape xmlns:android="http://schemas.android.com/apk/res/android"
-    android:shape="rectangle">
-    <solid android:color="@color/widget_surface"/>
-    <corners android:radius="20dp"/>
-    <stroke android:width="1dp" android:color="#33006F3E"/>
-</shape>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Smoked obsidian-emerald translucent liquid glass body -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="315"
+                android:startColor="#E80F241B"
+                android:centerColor="#E609130F"
+                android:endColor="#EC050B09"
+                android:type="linear"/>
+            <corners android:radius="24dp"/>
+            <stroke
+                android:width="1dp"
+                android:color="#4022E57A"/>
+        </shape>
+    </item>
+    <!-- Subtle top-left specular glass sheen inset -->
+    <item
+        android:top="1dp"
+        android:left="1dp"
+        android:right="1dp"
+        android:bottom="1dp">
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="270"
+                android:startColor="#26FFFFFF"
+                android:centerColor="#05FFFFFF"
+                android:endColor="#00FFFFFF"
+                android:centerY="0.28"
+                android:type="linear"/>
+            <corners android:radius="23dp"/>
+            <stroke
+                android:width="0.7dp"
+                android:color="#24FFFFFF"/>
+        </shape>
+    </item>
+</layer-list>

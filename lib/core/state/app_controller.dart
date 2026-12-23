@@ -17,6 +17,7 @@ import '../models/schedule_adjustment.dart';
 import '../models/semester_stats.dart';
 import '../models/task_model.dart';
 import '../models/zut_calendar.dart';
+import '../services/class_reminder_service.dart';
 import '../widgets/widget_bridge.dart';
 
 class AppController extends ChangeNotifier {
@@ -52,6 +53,8 @@ class AppController extends ChangeNotifier {
   static const _kShowCat = 'zut_show_cat';
   static const _kCatPets = 'zut_cat_pets';
   static const _kUserNick = 'zut_user_nick';
+  static const _kReminderEnabled = 'zut_reminder_enabled';
+  static const _kReminderLeadMinutes = 'zut_reminder_lead_minutes';
   static const _kHasSeeded = 'zut_has_seeded_v1';
   static const _kAppliedLiquidGlassV3 = 'zut_applied_liquid_glass_v3';
 
@@ -154,6 +157,15 @@ class AppController extends ChangeNotifier {
 
   String _userNickname = '中工同学';
   String get userNickname => _userNickname;
+
+  bool _reminderEnabled = false;
+  bool get reminderEnabled => _reminderEnabled;
+
+  int _reminderLeadMinutes = 15;
+  int get reminderLeadMinutes => _reminderLeadMinutes;
+
+  int _scheduledReminderCount = 0;
+  int get scheduledReminderCount => _scheduledReminderCount;
 
   CampusWeather? _weather;
   CampusWeather? get weather => _weather;
@@ -276,6 +288,8 @@ class AppController extends ChangeNotifier {
     _showCat = p.getBool(_kShowCat) ?? true;
     _catPets = p.getInt(_kCatPets) ?? 0;
     _userNickname = p.getString(_kUserNick) ?? '中工同学';
+    _reminderEnabled = p.getBool(_kReminderEnabled) ?? false;
+    _reminderLeadMinutes = p.getInt(_kReminderLeadMinutes) ?? 15;
 
     if (p.getBool(_kHasSeeded) != true) {
       _seedStarterData();
@@ -486,6 +500,63 @@ class AppController extends ChangeNotifier {
     await p.setBool(_kShowCat, _showCat);
     await p.setInt(_kCatPets, _catPets);
     await p.setString(_kUserNick, _userNickname);
+    await p.setBool(_kReminderEnabled, _reminderEnabled);
+    await p.setInt(_kReminderLeadMinutes, _reminderLeadMinutes);
+  }
+
+  Future<void> _syncReminders() async {
+    if (!_reminderEnabled) {
+      _scheduledReminderCount = 0;
+      await ClassReminderBridge.cancelAll();
+      return;
+    }
+    final planned = ClassReminderPlanner.buildUpcoming(
+      courses: _courses,
+      bells: _bells,
+      semesterStart: _semesterStart,
+      adjustments: _adjustments,
+      leadMinutes: _reminderLeadMinutes,
+      campusLabel: _campus.label,
+    );
+    _scheduledReminderCount = await ClassReminderBridge.scheduleReminders(
+      planned,
+    );
+  }
+
+  Future<bool> setReminderEnabled(bool enabled) async {
+    if (enabled && ClassReminderBridge.isSupported) {
+      final granted = await ClassReminderBridge.requestPermission();
+      if (!granted) {
+        _reminderEnabled = false;
+        _scheduledReminderCount = 0;
+        notifyListeners();
+        await _persistAll();
+        return false;
+      }
+    }
+    _reminderEnabled = enabled;
+    await _persistAll();
+    await _syncReminders();
+    notifyListeners();
+    return true;
+  }
+
+  Future<void> setReminderLeadMinutes(int minutes) async {
+    _reminderLeadMinutes = minutes.clamp(5, 60);
+    await _persistAll();
+    await _syncReminders();
+    notifyListeners();
+  }
+
+  Future<bool> sendTestReminder() async {
+    if (ClassReminderBridge.isSupported) {
+      final granted = await ClassReminderBridge.requestPermission();
+      if (!granted) return false;
+    }
+    return ClassReminderBridge.sendTestNotification(
+      leadMinutes: _reminderLeadMinutes,
+      campusLabel: _campus.label,
+    );
   }
 
   Future<void> _syncWidgets() async {
@@ -499,6 +570,7 @@ class AppController extends ChangeNotifier {
       catPets: _catPets,
       paletteName: _palette.name,
     );
+    await _syncReminders();
   }
 
   Future<void> refreshWeather() async {

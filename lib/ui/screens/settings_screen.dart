@@ -318,7 +318,108 @@ class SettingsScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 16),
-          _SectionTitle('安卓桌面小组件（5 款）'),
+          _SectionTitle('课前提醒通知'),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SwitchListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    secondary: Icon(
+                      Icons.notifications_active_outlined,
+                      color: scheme.primary,
+                    ),
+                    title: const Text(
+                      '开启课前系统通知提醒',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    subtitle: Text(
+                      controller.reminderEnabled
+                          ? '已排期未来 14 天内 ${controller.scheduledReminderCount} 节提醒 · 自动适配调休与停课'
+                          : '上课前自动推送课程名、节次与教学楼教室，点击直达周课表',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    value: controller.reminderEnabled,
+                    onChanged: (v) async {
+                      final ok = await controller.setReminderEnabled(v);
+                      if (!context.mounted) return;
+                      if (v && !ok) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('未获得系统通知权限，请在手机「设置 → 应用管理 → 中工课表」开启通知'),
+                          ),
+                        );
+                      } else if (v) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              '已开启课前 ${controller.reminderLeadMinutes} 分钟提醒（已排期 ${controller.scheduledReminderCount} 节课）',
+                            ),
+                          ),
+                        );
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Text(
+                        '提前提醒时间',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const Spacer(),
+                      TextButton.icon(
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        onPressed: () async {
+                          final ok = await controller.sendTestReminder();
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  ok
+                                      ? '已发送一条测试上课提醒，请查看手机通知栏'
+                                      : '当前环境不支持或未授予通知权限',
+                                ),
+                              ),
+                            );
+                          }
+                        },
+                        icon: const Icon(Icons.send_rounded, size: 15),
+                        label: const Text('发送测试提醒'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final min in const [10, 15, 20, 30])
+                        ChoiceChip(
+                          label: Text('提前 $min 分钟'),
+                          selected: controller.reminderLeadMinutes == min,
+                          onSelected: (_) {
+                            HapticFeedback.selectionClick();
+                            controller.setReminderLeadMinutes(min);
+                          },
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          _SectionTitle('安卓液态玻璃桌面小组件（5 款）'),
           Card(
             child: Column(
               children: [
@@ -414,7 +515,7 @@ class SettingsScreen extends StatelessWidget {
                 ),
                 const ListTile(
                   leading: Icon(Icons.info_outline_rounded),
-                  title: Text('中工课表 · ZUTClass v3.4.0'),
+                  title: Text('中工课表 · ZUTClass v3.5.0'),
                   subtitle: Text(
                     '专为中原工学院同学打造的开源无广告校园助手\n博学弘德 · 自强不息',
                   ),

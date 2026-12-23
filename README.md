@@ -10,7 +10,7 @@
 
 <p>
   <a href="https://github.com/51xuan/zutclass/releases/download/latest/zutclass.apk">
-    <img src="https://img.shields.io/badge/Android-下载最新_APK_(v3.4.0)-22E57A?style=for-the-badge&logo=android&logoColor=06140E" alt="下载最新 APK" />
+    <img src="https://img.shields.io/badge/Android-下载最新_APK_(v3.5.0)-22E57A?style=for-the-badge&logo=android&logoColor=06140E" alt="下载最新 APK" />
   </a>
   <a href="https://github.com/51xuan/zutclass/actions">
     <img src="https://img.shields.io/github/actions/workflow/status/51xuan/zutclass/build-apk.yml?style=for-the-badge&label=Build&color=149E5A" alt="Build Status" />
@@ -64,10 +64,10 @@
 | 模块 | 主要能力 |
 | :--- | :--- |
 | **档案（今日页）** | 3D 可拖拽星期玻璃档案卡、上下课分钟级倒计时与游标时间轴、龙湖/中原校区实时天气与穿衣带伞建议（Open-Meteo）、明日课程预告、自定义模块排序与「龙湖小橘猫」互动彩蛋 |
-| **课表（周课表）** | 一键内置**融合门户 / WebVPN / 教务大厅**登录提取金智 Ehall 官方课表；支持 WakeUp CSV / JSON 导入、单节停课标记、自定义增改、法定节假日调休换课、课表美化参数与 `.ics` 日历导出 |
+| **课表（周课表）** | 一键内置**融合门户 / WebVPN / 教务大厅**登录提取金智 Ehall 官方课表；支持**课前 10/15/20/30 分钟系统通知提醒**（自动避开法定节假日与停课、支持重启后自动恢复）、WakeUp CSV / JSON 导入、调休换课、课表美化参数与 `.ics` 日历导出 |
 | **学习（学业与考试）** | **全学期历年成绩自动拉取**（支持合并/覆盖导入、按学期筛选、各学期 GPA 走势图与 GPA 模拟算分器）、官方考试安排与座位号一键导入、作业/考试倒计时、2026–2027 中工官方校历、离线 `ZUT1:` 口令好友共同空课比对 |
 | **校园（生活助手）** | **宿舍电费查询与耗电趋势预测**（详见下方）、**官方空闲教室 10 节状态一键抓取与按节筛选**、快递短信一键解析取件码 + 直达菜鸟/拼多多/淘宝/支付宝身份码、龙湖/中原校区建筑检索与地铁城郊线通勤指南 |
-| **桌面小组件（5 款）** | 原生 Android AppWidget：**今日课表（4×2）**、**下节课倒计时（2×2）**、**宿舍电量（2×2）**、**课表电量二合一（4×2）**、**龙湖小橘猫（2×2）**，点击对应组件直达周课表或宿舍电量页 |
+| **桌面小组件（5 款）** | 全新**翡翠黑曜液态玻璃皮肤**原生 Android AppWidget：**今日课表（4×2）**、**下节课倒计时（2×2）**、**宿舍电量（2×2，低电量自动红字预警）**、**课表电量二合一（4×2，左右双区独立直达课表/电费）**、**龙湖小橘猫（2×2）** |
 
 ---
 

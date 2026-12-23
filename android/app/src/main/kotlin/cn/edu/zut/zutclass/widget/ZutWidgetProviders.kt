@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.Intent
 import android.widget.RemoteViews
+import androidx.core.content.ContextCompat
 import cn.edu.zut.zutclass.MainActivity
 import cn.edu.zut.zutclass.R
 import es.antonborri.home_widget.HomeWidgetPlugin
@@ -19,6 +20,7 @@ private data class ZutWidgetSnapshot(
     val items: List<String>,
     val kwh: String,
     val elecSub: String,
+    val elecLow: Boolean,
     val catMessage: String,
     val catPets: Int,
     val countdown: String,
@@ -32,10 +34,11 @@ private fun readSnapshot(context: Context): ZutWidgetSnapshot {
             weekLabel = "中工课表",
             campus = "龙湖校区",
             headline = "打开中工课表同步课程",
-            detail = "支持 jw.zut.edu.cn 一键导入",
+            detail = "支持中工融合门户一键导入",
             items = listOf("点击打开应用查看今日课程"),
             kwh = "--",
-            elecSub = "点击记录宿舍电量",
+            elecSub = "点击刷新宿舍电量",
+            elecLow = false,
             catMessage = "早八不迟到，龙湖的风为你让路！",
             catPets = 0,
             countdown = "中原工学院 2026-2027",
@@ -59,6 +62,7 @@ private fun readSnapshot(context: Context): ZutWidgetSnapshot {
             items = items,
             kwh = json.optString("kwh", "--"),
             elecSub = json.optString("elecSub", ""),
+            elecLow = json.optBoolean("elecLow", false),
             catMessage = json.optString("catMessage", "今天也要加油呀~"),
             catPets = json.optInt("catPets", 0),
             countdown = json.optString("countdown", ""),
@@ -72,6 +76,7 @@ private fun readSnapshot(context: Context): ZutWidgetSnapshot {
             items = emptyList(),
             kwh = "--",
             elecSub = "",
+            elecLow = false,
             catMessage = "点击打开应用",
             catPets = 0,
             countdown = "",
@@ -87,7 +92,9 @@ private fun openAppIntent(
     val intent = Intent(context, MainActivity::class.java).apply {
         action = "cn.edu.zut.zutclass.OPEN_$route"
         putExtra("zut_route", route)
-        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+            Intent.FLAG_ACTIVITY_SINGLE_TOP or
+            Intent.FLAG_ACTIVITY_CLEAR_TOP
     }
     return PendingIntent.getActivity(
         context,
@@ -145,9 +152,14 @@ class ElectricityWidgetProvider : AppWidgetProvider() {
         appWidgetIds: IntArray,
     ) {
         val snap = readSnapshot(context)
+        val kwhColor = ContextCompat.getColor(
+            context,
+            if (snap.elecLow) R.color.widget_warn else R.color.widget_ink,
+        )
         for (id in appWidgetIds) {
             val views = RemoteViews(context.packageName, R.layout.widget_electricity)
             views.setTextViewText(R.id.tv_kwh, snap.kwh)
+            views.setTextColor(R.id.tv_kwh, kwhColor)
             views.setTextViewText(R.id.tv_elec_sub, snap.elecSub)
             views.setOnClickPendingIntent(R.id.widget_root, openAppIntent(context, 103, "electricity"))
             appWidgetManager.updateAppWidget(id, views)
@@ -162,14 +174,21 @@ class CombinedWidgetProvider : AppWidgetProvider() {
         appWidgetIds: IntArray,
     ) {
         val snap = readSnapshot(context)
+        val kwhColor = ContextCompat.getColor(
+            context,
+            if (snap.elecLow) R.color.widget_warn else R.color.widget_ink,
+        )
         for (id in appWidgetIds) {
             val views = RemoteViews(context.packageName, R.layout.widget_combined)
             views.setTextViewText(R.id.tv_week, snap.weekLabel)
             views.setTextViewText(R.id.tv_headline, snap.headline)
             views.setTextViewText(R.id.tv_detail, snap.detail)
             views.setTextViewText(R.id.tv_kwh, snap.kwh)
+            views.setTextColor(R.id.tv_kwh, kwhColor)
             views.setTextViewText(R.id.tv_elec_sub, snap.elecSub)
             views.setOnClickPendingIntent(R.id.widget_root, openAppIntent(context, 104, "week"))
+            views.setOnClickPendingIntent(R.id.widget_left_schedule, openAppIntent(context, 106, "week"))
+            views.setOnClickPendingIntent(R.id.widget_right_elec, openAppIntent(context, 107, "electricity"))
             appWidgetManager.updateAppWidget(id, views)
         }
     }
@@ -186,7 +205,7 @@ class CampusCatWidgetProvider : AppWidgetProvider() {
             val views = RemoteViews(context.packageName, R.layout.widget_cat)
             views.setTextViewText(R.id.tv_countdown, snap.countdown)
             views.setTextViewText(R.id.tv_cat_msg, snap.catMessage)
-            views.setTextViewText(R.id.tv_cat_pets, "龙湖小橘猫 · 摸摸 ${snap.catPets} 次")
+            views.setTextViewText(R.id.tv_cat_pets, "🐱 龙湖小橘猫 · 摸摸 ${snap.catPets} 次")
             views.setOnClickPendingIntent(R.id.widget_root, openAppIntent(context, 105, "today"))
             appWidgetManager.updateAppWidget(id, views)
         }

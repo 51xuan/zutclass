@@ -13,6 +13,7 @@ import 'package:zutclass/core/models/pickup_model.dart';
 import 'package:zutclass/core/models/schedule_adjustment.dart';
 import 'package:zutclass/core/models/semester_stats.dart';
 import 'package:zutclass/core/models/zut_calendar.dart';
+import 'package:zutclass/core/services/class_reminder_service.dart';
 import 'package:zutclass/data/zut_electricity_service.dart';
 import 'package:zutclass/data/zut_jw_parser.dart';
 
@@ -586,6 +587,52 @@ void main() {
       );
       expect(res.kwh, closeTo(53.2, 0.01));
       expect(res.roomName, '北苑7#-B512照明');
+    });
+
+    test('plans upcoming pre-class reminders respecting lead time and holidays', () {
+      final semesterStart = DateTime(2026, 9, 7); // Week 1 Monday
+      const courses = [
+        Course(
+          id: 'c1',
+          name: '高等数学',
+          teacher: '王老师',
+          room: '3号教学组团 302',
+          dayOfWeek: 1,
+          startSection: 1,
+          endSection: 2,
+          weeks: [1, 2],
+        ),
+        Course(
+          id: 'c2',
+          name: '大学英语',
+          teacher: '李老师',
+          room: '4号教学楼 210',
+          dayOfWeek: 2,
+          startSection: 5,
+          endSection: 6,
+          weeks: [1, 2],
+        ),
+      ];
+      // Mark Tuesday (2026-09-08) as holiday off so only Monday class triggers
+      final holidayOff = ScheduleAdjustment(
+        dateKey: ScheduleAdjustment.keyOf(DateTime(2026, 9, 8)),
+        kind: AdjustmentKind.holidayOff,
+        note: '放假测试',
+      );
+      final planned = ClassReminderPlanner.buildUpcoming(
+        courses: courses,
+        bells: ZutBellPresets.longhu,
+        semesterStart: semesterStart,
+        adjustments: [holidayOff],
+        leadMinutes: 15,
+        campusLabel: '龙湖校区',
+        now: DateTime(2026, 9, 7, 7, 0),
+        horizonDays: 3,
+      );
+      expect(planned, hasLength(1));
+      expect(planned.first.title, '15 分钟后上课 · 高等数学');
+      expect(planned.first.triggerAt, DateTime(2026, 9, 7, 8, 15));
+      expect(planned.first.body, contains('3号教学组团 302'));
     });
   });
 }

@@ -1,7 +1,9 @@
 package cn.edu.zut.zutclass
 
+import android.Manifest
 import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
@@ -9,6 +11,9 @@ import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import android.webkit.CookieManager
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import cn.edu.zut.zutclass.reminder.ClassReminderScheduler
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
@@ -19,9 +24,14 @@ import java.io.File
 import java.io.FileOutputStream
 
 class MainActivity : FlutterActivity() {
+    companion object {
+        private const val REQ_POST_NOTIFICATIONS = 2048
+    }
+
     private var pendingRoute: String? = null
     private var pendingSharedImage: String? = null
     private var navChannel: MethodChannel? = null
+    private var pendingNotifPermResult: MethodChannel.Result? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -32,6 +42,20 @@ class MainActivity : FlutterActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingIntent(intent, notifyFlutter = true)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_POST_NOTIFICATIONS) {
+            val granted = grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            pendingNotifPermResult?.success(granted)
+            pendingNotifPermResult = null
+        }
     }
 
     private fun handleIncomingIntent(intent: Intent?, notifyFlutter: Boolean) {
@@ -222,6 +246,64 @@ class MainActivity : FlutterActivity() {
                 result.success(cookie)
             } else {
                 result.notImplemented()
+            }
+        }
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "cn.edu.zut.zutclass/reminders",
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "hasPermission" -> {
+                    result.success(ClassReminderScheduler.hasNotificationPermission(applicationContext))
+                }
+                "requestPermission" -> {
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                        ClassReminderScheduler.ensureChannel(applicationContext)
+                        result.success(ClassReminderScheduler.hasNotificationPermission(applicationContext))
+                    } else {
+                        val granted = ContextCompat.checkSelfPermission(
+                            this,
+                            Manifest.permission.POST_NOTIFICATIONS,
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (granted) {
+                            ClassReminderScheduler.ensureChannel(applicationContext)
+                            result.success(true)
+                        } else {
+                            pendingNotifPermResult?.success(false)
+                            pendingNotifPermResult = result
+                            ActivityCompat.requestPermissions(
+                                this,
+                                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                                REQ_POST_NOTIFICATIONS,
+                            )
+                        }
+                    }
+                }
+                "scheduleReminders" -> {
+                    @Suppress("UNCHECKED_CAST")
+                    val rawList = call.argument<List<Map<String, Any?>>>("items") ?: emptyList()
+                    val count = ClassReminderScheduler.scheduleAll(applicationContext, rawList)
+                    result.success(count)
+                }
+                "cancelAll" -> {
+                    ClassReminderScheduler.cancelAll(applicationContext)
+                    result.success(true)
+                }
+                "sendTestNotification" -> {
+                    val title = call.argument<String>("title") ?: "15 分钟后上课 · 高等数学"
+                    val body = call.argument<String>("body") ?: "08:30-10:10 · 3号教学组团 302 · 第1-2节"
+                    val subText = call.argument<String>("subText") ?: "中工课表 · 课前提醒测试"
+                    ClassReminderScheduler.showNotification(
+                        applicationContext,
+                        7777,
+                        title,
+                        body,
+                        subText,
+                    )
+                    result.success(true)
+                }
+                else -> result.notImplemented()
             }
         }
     }
