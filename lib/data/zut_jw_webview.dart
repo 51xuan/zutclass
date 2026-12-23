@@ -1,17 +1,46 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../core/models/course.dart';
 import '../core/models/exam_model.dart';
 import '../core/models/grade_model.dart';
+import '../core/models/idle_classroom_model.dart';
+import 'zut_electricity_service.dart';
 import 'zut_jw_parser.dart';
 
-enum ZutPortalMode { schedule, grades, exams, idleClassrooms }
+enum ZutPortalMode { schedule, grades, exams, idleClassrooms, electricity }
 
 enum _ZutChannel { portal, webvpn, emapHome }
+
+/// Returned by `ZutJwWebViewScreen(mode: ZutPortalMode.electricity)` so the user
+/// can sign in inside the built-in WebView without any packet-capture tools.
+class ElectricityWebExtractResult {
+  const ElectricityWebExtractResult({
+    this.kwh,
+    this.shiroJID = '',
+    this.areaId = '',
+    this.buildingCode = '',
+    this.floorCode = '',
+    this.roomCode = '',
+    this.roomName = '',
+    this.platform = 'DING_TALK_H5',
+  });
+
+  final double? kwh;
+  final String shiroJID;
+  final String areaId;
+  final String buildingCode;
+  final String floorCode;
+  final String roomCode;
+  final String roomName;
+  final String platform;
+
+  bool get hasAnyData => kwh != null || shiroJID.isNotEmpty;
+}
 
 /// Unified interactive WebView for official Zhongyuan University of Technology
 /// Wisedu Ehall portals:
@@ -32,7 +61,8 @@ class ZutJwWebViewScreen extends StatefulWidget {
 }
 
 class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
-  static const _buildTag = 'v2.2.0';
+  static const _buildTag = 'v3.1.0';
+  static const _cookieChannel = MethodChannel('cn.edu.zut.zutclass/cookies');
 
   late final WebViewController _controller;
   _ZutChannel _channel = _ZutChannel.portal;
@@ -66,23 +96,34 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
       ZutPortalMode.grades => lower.contains('cjcx'),
       ZutPortalMode.exams =>
         lower.contains('wdksap') || lower.contains('ksap'),
-      ZutPortalMode.idleClassrooms => lower.contains('kxjas'),
+      ZutPortalMode.idleClassrooms =>
+        lower.contains('kxjas') ||
+            lower.contains('zxs') ||
+            lower.contains('classroom') ||
+            lower.contains('idle'),
+      ZutPortalMode.electricity =>
+        lower.contains('xiaofubao.com') ||
+            lower.contains('electric') ||
+            lower.contains('df') ||
+            lower.contains('shuidian') ||
+            lower.contains('pay'),
     };
   }
 
   bool get _canExtract {
-    if (widget.mode == ZutPortalMode.idleClassrooms) return false;
     if (_pageHasError) return false;
     if (_isOnTargetApp) return true;
     if (_isOnLogin) return false;
-    return _currentUrl.toLowerCase().contains('zut.edu.cn');
+    final lower = _currentUrl.toLowerCase();
+    return lower.contains('zut.edu.cn') || lower.contains('xiaofubao.com');
   }
 
   String get _targetAppName => switch (widget.mode) {
     ZutPortalMode.schedule => '我的课表',
     ZutPortalMode.grades => '成绩查询 / 我的成绩',
     ZutPortalMode.exams => '我的考试安排',
-    ZutPortalMode.idleClassrooms => '空闲教室',
+    ZutPortalMode.idleClassrooms => '自习室 / 空闲教室',
+    ZutPortalMode.electricity => '电费查询 / 易校园',
   };
 
   static const _pageHooksJs = r'''
@@ -108,9 +149,48 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
     window.__zutCapturedCourses = [];
     window.__zutCapturedGrades = [];
     window.__zutCapturedExams = [];
+    window.__zutCapturedElec = {};
     window.__zutSeenC = {};
     window.__zutSeenG = {};
     window.__zutSeenE = {};
+
+    function parseFormBody(body) {
+      var map = {};
+      if (typeof body !== 'string') return map;
+      body.split('&').forEach(function(pair) {
+        var idx = pair.indexOf('=');
+        if (idx > 0) {
+          try {
+            map[decodeURIComponent(pair.slice(0, idx))] = decodeURIComponent(pair.slice(idx + 1).replace(/\+/g, ' '));
+          } catch (_) {}
+        }
+      });
+      return map;
+    }
+
+    function captureElectric(url, reqBody, txt) {
+      try {
+        var u = String(url || '').toLowerCase();
+        if (u.indexOf('electric') < 0 && u.indexOf('xiaofubao') < 0 && u.indexOf('surplus') < 0) return;
+        var form = parseFormBody(reqBody);
+        ['areaId', 'buildingCode', 'floorCode', 'roomCode', 'platform'].forEach(function(k) {
+          if (form[k]) window.__zutCapturedElec[k] = form[k];
+        });
+        var parsed = JSON.parse(txt);
+        if (!parsed || typeof parsed !== 'object') return;
+        var d = parsed.data || {};
+        if (d.surplus !== undefined) window.__zutCapturedElec.surplus = d.surplus;
+        if (d.amount !== undefined) window.__zutCapturedElec.amount = d.amount;
+        if (d.displayRoomName || d.roomName) window.__zutCapturedElec.roomName = d.displayRoomName || d.roomName;
+        if (Array.isArray(parsed.rows) && parsed.rows.length > 0 && u.indexOf('querybind') >= 0) {
+          var b = parsed.rows[0];
+          ['areaId', 'buildingCode', 'floorCode', 'roomCode'].forEach(function(k) {
+            if (b[k]) window.__zutCapturedElec[k] = String(b[k]);
+          });
+          if (b.displayRoomName || b.roomName) window.__zutCapturedElec.roomName = b.displayRoomName || b.roomName;
+        }
+      } catch (_) {}
+    }
 
     function collectFromJson(parsed) {
       if (!parsed || typeof parsed !== 'object') return;
@@ -149,11 +229,15 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
       this.__zutUrl = String(url || '');
       return origOpen.apply(this, arguments);
     };
-    XMLHttpRequest.prototype.send = function() {
+    XMLHttpRequest.prototype.send = function(body) {
+      this.__zutBody = typeof body === 'string' ? body : '';
       this.addEventListener('load', function() {
         try {
-          if (this.responseText && this.responseText.indexOf('"rows"') >= 0) {
-            collectFromJson(JSON.parse(this.responseText));
+          if (this.responseText) {
+            captureElectric(this.__zutUrl, this.__zutBody, this.responseText);
+            if (this.responseText.indexOf('"rows"') >= 0) {
+              collectFromJson(JSON.parse(this.responseText));
+            }
           }
         } catch (_) {}
       });
@@ -162,12 +246,17 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
 
     if (window.fetch) {
       var origFetch = window.fetch;
-      window.fetch = function() {
+      window.fetch = function(input, init) {
+        var reqUrl = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+        var reqBody = init && typeof init.body === 'string' ? init.body : '';
         return origFetch.apply(this, arguments).then(function(res) {
           try {
             res.clone().text().then(function(txt) {
-              if (txt && txt.indexOf('"rows"') >= 0) {
-                try { collectFromJson(JSON.parse(txt)); } catch (_) {}
+              if (txt) {
+                captureElectric(reqUrl, reqBody, txt);
+                if (txt.indexOf('"rows"') >= 0) {
+                  try { collectFromJson(JSON.parse(txt)); } catch (_) {}
+                }
               }
             }).catch(function(){});
           } catch (_) {}
@@ -373,7 +462,9 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
         case ZutPortalMode.exams:
           await _extractExams();
         case ZutPortalMode.idleClassrooms:
-          break;
+          await _extractIdleClassrooms();
+        case ZutPortalMode.electricity:
+          await _extractElectricity();
       }
     } catch (e) {
       if (mounted) setState(() => _statusNote = '提取异常（$_buildTag）：$e');
@@ -684,15 +775,266 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
     }
   }
 
+  Future<void> _extractIdleClassrooms() async {
+    // Scrapes ZUT's real「教学楼信息」page (classroom name + 10 colored status blocks:
+    // 上午 4 + 下午 4 + 晚上 2; neutral grey = 空闲中, saturated orange/color = 已使用).
+    const domJs = r'''
+(function() {
+  try {
+    var bodyText = (document.body && document.body.innerText) || '';
+    var docs = [document];
+    try {
+      var frames = document.querySelectorAll('iframe');
+      for (var fi = 0; fi < frames.length; fi++) {
+        if (frames[fi].contentDocument) docs.push(frames[fi].contentDocument);
+      }
+    } catch (_) {}
+
+    function parseRgb(bg) {
+      var m = String(bg || '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+      if (!m) return null;
+      var a = m[4] === undefined ? 1 : parseFloat(m[4]);
+      if (a < 0.15) return null;
+      return {r: parseInt(m[1], 10), g: parseInt(m[2], 10), b: parseInt(m[3], 10)};
+    }
+
+    function isOccupiedColor(rgb) {
+      if (!rgb) return false;
+      var mx = Math.max(rgb.r, rgb.g, rgb.b);
+      var mn = Math.min(rgb.r, rgb.g, rgb.b);
+      // Grey/white idle boxes have low chroma (max-min <= 28); orange/amber/accent busy boxes have high chroma.
+      return (mx - mn) > 28;
+    }
+
+    var roomRe = /(?:教学楼|组团|实验楼|工训|教室|楼)[A-Za-z0-9\-]*\d{3,4}[左右南北]?/;
+    var dateMatch = bodyText.match(/20\d{2}年\d{1,2}月\d{1,2}日|20\d{2}-\d{1,2}-\d{1,2}/);
+    var buildingMatch = bodyText.match(/(?:龙湖校区|中原校区|航空港校区)?[^\n]{1,12}(?:教学楼|教学组团|实验楼|工训中心|号楼)/);
+
+    var rooms = [];
+    var seen = {};
+
+    for (var di = 0; di < docs.length; di++) {
+      var doc = docs[di];
+      var candidates = doc.querySelectorAll('tr, li, div');
+      for (var i = 0; i < candidates.length; i++) {
+        var row = candidates[i];
+        var txt = (row.innerText || '').trim();
+        if (!txt || txt.length > 90) continue;
+        var rm = roomRe.exec(txt);
+        if (!rm) continue;
+
+        // Collect small visual square indicators inside this row
+        var els = row.querySelectorAll('span, div, i, em, td');
+        var squares = [];
+        for (var j = 0; j < els.length; j++) {
+          var el = els[j];
+          if (el.children && el.children.length > 0) continue;
+          if ((el.innerText || '').trim().length > 0) continue;
+          var rect = el.getBoundingClientRect();
+          if (rect.width < 5 || rect.width > 34 || rect.height < 5 || rect.height > 34) continue;
+          var st = window.getComputedStyle(el);
+          var rgb = parseRgb(st.backgroundColor);
+          if (!rgb) continue;
+          // Exclude pure white background cells
+          if (rgb.r > 248 && rgb.g > 248 && rgb.b > 248) continue;
+          squares.push({x: rect.left, busy: isOccupiedColor(rgb)});
+        }
+        if (squares.length < 8 || squares.length > 14) continue;
+        squares.sort(function(a, b) { return a.x - b.x; });
+        var mask = [];
+        for (var k = 0; k < Math.min(10, squares.length); k++) {
+          mask.push(squares[k].busy);
+        }
+        while (mask.length < 10) mask.push(false);
+        var name = txt.split(/\n+/).map(function(s){ return s.trim(); }).filter(Boolean).join('');
+        if (name.length > 26) name = rm[0];
+        if (seen[name]) continue;
+        seen[name] = true;
+        rooms.push({name: name, busySections: mask});
+      }
+    }
+
+    return JSON.stringify({
+      ok: rooms.length > 0,
+      buildingName: buildingMatch ? buildingMatch[0] : '当前教学楼',
+      dateText: dateMatch ? dateMatch[0] : '',
+      onBuildingList: bodyText.indexOf('自习室查询') >= 0 && bodyText.indexOf('教室号') < 0,
+      rooms: rooms
+    });
+  } catch (e) {
+    return JSON.stringify({ok: false, error: String(e)});
+  }
+})()
+''';
+
+    final raw = await _controller.runJavaScriptReturningResult(domJs);
+    final decoded = _decodeJsResult(raw);
+    if (decoded == null || decoded['ok'] != true) {
+      if (mounted) {
+        final onList = decoded?['onBuildingList'] == true;
+        setState(
+          () => _statusNote = onList
+              ? '请先在列表中点开一栋具体教学楼（如「龙湖校区3号教学楼」），进入「教学楼信息」看到方格后再点提取'
+              : '${decoded?['error'] ?? '未识别到空教室方格列表，请先点开任意一栋教学楼后再提取'}',
+        );
+      }
+      return;
+    }
+
+    final snapshot = IdleClassroomSnapshot.fromJson({
+      'buildingName': decoded['buildingName'] ?? '教学楼',
+      'dateText': decoded['dateText'] ?? '',
+      'fetchedAt': DateTime.now().toIso8601String(),
+      'rooms': decoded['rooms'] ?? const [],
+    });
+
+    if (snapshot.rooms.isEmpty) {
+      if (mounted) setState(() => _statusNote = '当前教学楼未解析出教室条目');
+      return;
+    }
+    if (!mounted) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('已提取 ${snapshot.buildingName}（${snapshot.rooms.length} 间）'),
+        content: SizedBox(
+          width: double.maxFinite,
+          height: 250,
+          child: ListView.separated(
+            itemCount: snapshot.rooms.length,
+            separatorBuilder: (_, _) => const Divider(height: 1),
+            itemBuilder: (_, i) {
+              final r = snapshot.rooms[i];
+              return ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: Text(r.name),
+                subtitle: Text('全天共 ${r.freeSectionCount} / 10 节空闲'),
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('导入空教室列表'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) {
+      Navigator.pop<IdleClassroomSnapshot>(context, snapshot);
+    }
+  }
+
+  Future<String> _readNativeCookies(String url) async {
+    try {
+      final res = await _cookieChannel.invokeMethod<String>('getCookies', {
+        'url': url,
+      });
+      return res ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  Future<void> _extractElectricity() async {
+    // 1. Automatically read WebView's own cookies (including HttpOnly shiroJID!)
+    var shiroJID = '';
+    for (final candidateUrl in [
+      'https://application.xiaofubao.com/app/electric/queryArea',
+      'https://application.xiaofubao.com/',
+      _currentUrl,
+    ]) {
+      if (candidateUrl.isEmpty) continue;
+      final cookieStr = await _readNativeCookies(candidateUrl);
+      final found = ZutElectricityService.normalizeShiroJID(cookieStr);
+      if (found.isNotEmpty && cookieStr.toLowerCase().contains('shirojid')) {
+        shiroJID = found;
+        break;
+      }
+    }
+
+    // 2. Read passively captured 易校园 responses + visible page text
+    const elecJs = r'''
+(function() {
+  try {
+    var cap = window.__zutCapturedElec || {};
+    var bodyText = (document.body && document.body.innerText) || '';
+    var docCookie = document.cookie || '';
+    return JSON.stringify({
+      ok: true,
+      captured: cap,
+      cookie: docCookie,
+      bodyText: bodyText.slice(0, 4000)
+    });
+  } catch (e) {
+    return JSON.stringify({ok: false, error: String(e)});
+  }
+})()
+''';
+    final raw = await _controller.runJavaScriptReturningResult(elecJs);
+    final decoded = _decodeJsResult(raw);
+
+    if (shiroJID.isEmpty && decoded != null) {
+      final docCookie = '${decoded['cookie'] ?? ''}';
+      if (docCookie.toLowerCase().contains('shirojid')) {
+        shiroJID = ZutElectricityService.normalizeShiroJID(docCookie);
+      }
+    }
+
+    final cap = decoded?['captured'] is Map
+        ? Map<String, dynamic>.from(decoded!['captured'] as Map)
+        : const <String, dynamic>{};
+    final bodyText = '${decoded?['bodyText'] ?? ''}';
+
+    double? kwh;
+    final capSurplus = cap['surplus'] ?? cap['amount'];
+    if (capSurplus is num) {
+      kwh = capSurplus.toDouble();
+    } else if (capSurplus is String) {
+      kwh = double.tryParse(capSurplus);
+    }
+    kwh ??= ZutElectricityService.extractKwhFromResponse(bodyText);
+
+    final result = ElectricityWebExtractResult(
+      kwh: kwh,
+      shiroJID: shiroJID,
+      areaId: '${cap['areaId'] ?? ''}',
+      buildingCode: '${cap['buildingCode'] ?? ''}',
+      floorCode: '${cap['floorCode'] ?? ''}',
+      roomCode: '${cap['roomCode'] ?? ''}',
+      roomName: '${cap['roomName'] ?? ''}',
+      platform: '${cap['platform'] ?? 'DING_TALK_H5'}',
+    );
+
+    if (!result.hasAnyData) {
+      if (mounted) {
+        setState(
+          () => _statusNote =
+              '暂未检测到电费数据或 shiroJID。请在门户中点开「电费查询 / 水电缴费 / 易校园」看到宿舍余额后再点提取',
+        );
+      }
+      return;
+    }
+
+    if (!mounted) return;
+    Navigator.pop<ElectricityWebExtractResult>(context, result);
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final showExtractBar = widget.mode != ZutPortalMode.idleClassrooms;
     final titleText = switch (widget.mode) {
       ZutPortalMode.schedule => '中工教务导入课表 $_buildTag',
       ZutPortalMode.grades => '中工教务成绩提取 $_buildTag',
       ZutPortalMode.exams => '中工官方考试安排 $_buildTag',
       ZutPortalMode.idleClassrooms => '中工官方空闲教室 $_buildTag',
+      ZutPortalMode.electricity => '中工 / 易校园电费提取 $_buildTag',
     };
 
     return Scaffold(
@@ -772,30 +1114,28 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
           Expanded(child: WebViewWidget(controller: _controller)),
         ],
       ),
-      bottomNavigationBar: showExtractBar
-          ? SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                child: FilledButton.icon(
-                  onPressed: (_canExtract && !_extracting) ? _runExtract : null,
-                  icon: _extracting
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.download_done_rounded),
-                  label: Text(
-                    _isOnTargetApp
-                        ? '一键提取「$_targetAppName」'
-                        : (_canExtract
-                              ? '提取数据（建议先点开“$_targetAppName”）'
-                              : '请先完成上方中工统一身份认证登录'),
-                  ),
-                ),
-              ),
-            )
-          : null,
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+          child: FilledButton.icon(
+            onPressed: (_canExtract && !_extracting) ? _runExtract : null,
+            icon: _extracting
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.download_done_rounded),
+            label: Text(
+              _isOnTargetApp
+                  ? '一键提取「$_targetAppName」'
+                  : (_canExtract
+                        ? '提取数据（建议先点开“$_targetAppName”）'
+                        : '请先完成上方中工统一身份认证登录'),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

@@ -7,9 +7,11 @@ import 'package:provider/provider.dart';
 
 import '../../core/models/course.dart';
 import '../../core/models/electricity_model.dart';
+import '../../core/models/idle_classroom_model.dart';
 import '../../core/models/pickup_model.dart';
 import '../../core/state/app_controller.dart';
 import '../../data/zut_campus_data.dart';
+import '../../data/zut_electricity_service.dart';
 import '../../data/zut_jw_webview.dart';
 import '../widgets/glass_card.dart';
 
@@ -34,6 +36,7 @@ class _CampusScreenState extends State<CampusScreen> {
   ZutLandmark? _selectedLandmark;
   String _buildingFilter = '全部楼栋';
   int _sectionFilter = 1;
+  bool _onlyFreeClassrooms = true;
 
   @override
   void didUpdateWidget(covariant CampusScreen oldWidget) {
@@ -118,19 +121,38 @@ class _CampusScreenState extends State<CampusScreen> {
                       color: elec.isLow ? scheme.error : scheme.primary,
                     ),
                     const SizedBox(width: 6),
-                    Text(
-                      elec.roomLabel,
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            elec.roomLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          Text(
+                            elec.hasEcAuth
+                                ? '易校园已绑定 · ${elec.meterType.label}'
+                                : (elec.hasCustomEndpoint
+                                      ? '已配置自定义电费接口'
+                                      : '支持网页免抓包登录同步或手动记录'),
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    const Spacer(),
                     TextButton.icon(
                       onPressed: () =>
                           _openElectricityConfigDialog(context, controller),
                       icon: const Icon(Icons.settings_outlined, size: 16),
-                      label: const Text('宿舍/接口设置'),
+                      label: const Text('宿舍设置'),
                     ),
                   ],
                 ),
@@ -202,18 +224,17 @@ class _CampusScreenState extends State<CampusScreen> {
                   children: [
                     Expanded(
                       child: FilledButton.icon(
-                        onPressed: () =>
-                            _openRecordKwhDialog(context, controller),
-                        icon: const Icon(Icons.edit_note_rounded, size: 18),
-                        label: const Text('记一笔电量'),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: OutlinedButton.icon(
                         onPressed: controller.syncingElectricity
                             ? null
                             : () async {
+                                if (!elec.hasEcAuth &&
+                                    !elec.hasCustomEndpoint) {
+                                  await _openElectricityWebLogin(
+                                    context,
+                                    controller,
+                                  );
+                                  return;
+                                }
                                 try {
                                   final msg =
                                       await controller.syncElectricityNow();
@@ -234,11 +255,62 @@ class _CampusScreenState extends State<CampusScreen> {
                             ? const SizedBox(
                                 width: 16,
                                 height: 16,
-                                child: CircularProgressIndicator(strokeWidth: 2),
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
                               )
-                            : const Icon(Icons.sync_rounded, size: 18),
-                        label: const Text('接口同步'),
+                            : Icon(
+                                elec.hasEcAuth || elec.hasCustomEndpoint
+                                    ? Icons.sync_rounded
+                                    : Icons.login_rounded,
+                                size: 18,
+                              ),
+                        label: Text(
+                          elec.hasEcAuth || elec.hasCustomEndpoint
+                              ? '一键刷新电量'
+                              : '登录提取电费',
+                        ),
                       ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () =>
+                            _openRecordKwhDialog(context, controller),
+                        icon: const Icon(Icons.edit_note_rounded, size: 18),
+                        label: const Text('记一笔电量'),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    ActionChip(
+                      avatar: const Icon(Icons.public_rounded, size: 15),
+                      label: const Text('免抓包网页登录'),
+                      onPressed: () =>
+                          _openElectricityWebLogin(context, controller),
+                    ),
+                    ActionChip(
+                      avatar: const Icon(Icons.open_in_new_rounded, size: 15),
+                      label: const Text('打开易校园 App'),
+                      onPressed: () async {
+                        final ok = await _appsChannel
+                            .invokeMethod<bool>('launchApp', {
+                              'packageName': 'com.newcapec.mobile.ncp',
+                            })
+                            .catchError((_) => false);
+                        if (ok != true && context.mounted) {
+                          await _launchThirdPartyApp(
+                            context,
+                            packageName: 'com.xiaofubao.app',
+                            label: '易校园 / 完美校园',
+                          );
+                        }
+                      },
                     ),
                   ],
                 ),
@@ -624,13 +696,13 @@ class _CampusScreenState extends State<CampusScreen> {
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  '直连中原工学院教务系统 jw.zut.edu.cn/jwapp/sys/kxjas，可按校区、教学楼、日期和节次查询全校实时空教室。',
+                  '进入中工融合门户打开「自习室查询」并点开任意教学楼后，点击底部「一键提取」即可把整栋楼的实时空教室同步到这里筛选。',
                   style: TextStyle(fontSize: 12.5),
                 ),
                 const SizedBox(height: 12),
                 FilledButton.icon(
-                  onPressed: () {
-                    Navigator.push<void>(
+                  onPressed: () async {
+                    final snapshot = await Navigator.push<IdleClassroomSnapshot>(
                       context,
                       MaterialPageRoute(
                         builder: (_) => const ZutJwWebViewScreen(
@@ -638,14 +710,30 @@ class _CampusScreenState extends State<CampusScreen> {
                         ),
                       ),
                     );
+                    if (snapshot != null) {
+                      await controller.saveIdleClassrooms(snapshot);
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              '已同步 ${snapshot.buildingName} ${snapshot.rooms.length} 间教室占用状态',
+                            ),
+                          ),
+                        );
+                      }
+                    }
                   },
                   icon: const Icon(Icons.meeting_room_outlined),
-                  label: const Text('打开官方实时空教室系统'),
+                  label: const Text('打开并提取官方实时空教室'),
                 ),
               ],
             ),
           ),
         ),
+        if (controller.idleClassrooms != null) ...[
+          const SizedBox(height: 14),
+          _buildExtractedClassroomsCard(context, controller.idleClassrooms!),
+        ],
         const SizedBox(height: 14),
         Card(
           child: Padding(
@@ -915,99 +1003,754 @@ class _CampusScreenState extends State<CampusScreen> {
     );
   }
 
+  Widget _buildExtractedClassroomsCard(
+    BuildContext context,
+    IdleClassroomSnapshot snapshot,
+  ) {
+    final scheme = Theme.of(context).colorScheme;
+    final rooms = _onlyFreeClassrooms
+        ? snapshot.freeRoomsForRange(_sectionFilter, _sectionFilter + 1)
+        : snapshot.rooms;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '已同步：${snapshot.buildingName}',
+                        style: const TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      Text(
+                        '${snapshot.dateText.isEmpty ? DateFormat('M月d日').format(snapshot.fetchedAt) : snapshot.dateText} · 共 ${snapshot.rooms.length} 间（当前筛出 ${rooms.length} 间）',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                FilterChip(
+                  label: const Text('仅看空闲'),
+                  selected: _onlyFreeClassrooms,
+                  onSelected: (v) => setState(() => _onlyFreeClassrooms = v),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final s in const [1, 3, 5, 7, 9])
+                  ChoiceChip(
+                    label: Text('第$s-${s + 1}节'),
+                    selected: _sectionFilter == s,
+                    onSelected: (_) => setState(() => _sectionFilter = s),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (rooms.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Text(
+                  '第$_sectionFilter-${_sectionFilter + 1}节暂无空闲教室，可切换其他节次或关闭「仅看空闲」查看全楼占用矩阵',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              )
+            else
+              for (final room in rooms.take(40))
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 112,
+                        child: Text(
+                          room.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Row(
+                          children: [
+                            for (var idx = 0; idx < 10; idx++) ...[
+                              if (idx == 4 || idx == 8)
+                                const SizedBox(width: 6),
+                              Expanded(
+                                child: Container(
+                                  height: 14,
+                                  margin: const EdgeInsets.symmetric(
+                                    horizontal: 1,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: room.busySections[idx]
+                                        ? const Color(0xFFF5A623)
+                                        : scheme.primary.withValues(
+                                            alpha: 0.22,
+                                          ),
+                                    borderRadius: BorderRadius.circular(3),
+                                    border:
+                                        (idx + 1 >= _sectionFilter &&
+                                            idx + 1 <= _sectionFilter + 1)
+                                        ? Border.all(
+                                            color: scheme.primary,
+                                            width: 1.1,
+                                          )
+                                        : null,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Container(
+                  width: 10,
+                  height: 10,
+                  decoration: BoxDecoration(
+                    color: scheme.primary.withValues(alpha: 0.28),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  '空闲',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Container(
+                  width: 10,
+                  height: 10,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF5A623),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  '已使用（顺序：上午4 · 下午4 · 晚上2）',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openElectricityWebLogin(
+    BuildContext context,
+    AppController controller,
+  ) async {
+    final result = await Navigator.push<ElectricityWebExtractResult>(
+      context,
+      MaterialPageRoute(
+        builder: (_) =>
+            const ZutJwWebViewScreen(mode: ZutPortalMode.electricity),
+      ),
+    );
+    if (result == null) return;
+
+    var updated = controller.electricity;
+    if (result.shiroJID.isNotEmpty) {
+      updated = updated.copyWith(
+        shiroJID: result.shiroJID,
+        ecPlatform: result.platform,
+      );
+    }
+    if (result.areaId.isNotEmpty && result.roomCode.isNotEmpty) {
+      updated = updated.copyWith(
+        ecAreaId: result.areaId,
+        ecBuildingCode: result.buildingCode,
+        ecFloorCode: result.floorCode,
+        ecRoomCode: result.roomCode,
+        ecRoomName: result.roomName.isNotEmpty
+            ? result.roomName
+            : updated.ecRoomName,
+      );
+    }
+    await controller.updateElectricityProfile(updated);
+
+    if (result.kwh != null) {
+      await controller.addElectricityReading(
+        result.kwh!,
+        source: result.shiroJID.isNotEmpty ? '易校园网页自动提取' : '门户电费提取',
+      );
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              result.shiroJID.isNotEmpty
+                  ? '已提取剩余 ${result.kwh!.toStringAsFixed(1)} 度，并自动保存登录态，下次点一键刷新即可！'
+                  : '已提取剩余 ${result.kwh!.toStringAsFixed(1)} 度',
+            ),
+          ),
+        );
+      }
+    } else if (result.shiroJID.isNotEmpty && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('已免抓包自动获取 shiroJID！现在可在「宿舍设置」里一键读取绑定宿舍或选择楼栋房间'),
+        ),
+      );
+      await _openElectricityConfigDialog(context, controller);
+    }
+  }
+
   Future<void> _openElectricityConfigDialog(
     BuildContext context,
     AppController controller,
   ) async {
-    final cur = controller.electricity;
+    var cur = controller.electricity;
     final buildCtrl = TextEditingController(text: cur.building);
     final roomCtrl = TextEditingController(text: cur.roomNo);
     final threshCtrl = TextEditingController(
       text: cur.lowThresholdKwh.toStringAsFixed(0),
     );
+    final shiroCtrl = TextEditingController(text: cur.shiroJID);
     final urlCtrl = TextEditingController(text: cur.apiEndpoint);
     final headerCtrl = TextEditingController(text: cur.authHeader);
     final payloadCtrl = TextEditingController(text: cur.customPayload);
 
-    await showDialog<void>(
+    var meterType = cur.meterType;
+    var platform = cur.ecPlatform;
+    var schoolName = cur.ecSchoolName;
+    var areaId = cur.ecAreaId;
+    var areaName = cur.ecAreaName;
+    var buildingCode = cur.ecBuildingCode;
+    var buildingName = cur.ecBuildingName;
+    var floorCode = cur.ecFloorCode;
+    var floorName = cur.ecFloorName;
+    var roomCode = cur.ecRoomCode;
+    var roomName = cur.ecRoomName;
+
+    var areas = <ECampusOption>[];
+    var buildings = <ECampusOption>[];
+    var floors = <ECampusOption>[];
+    var rooms = <ECampusOption>[];
+    var busyMsg = '';
+    var statusMsg = cur.hasEcAuth
+        ? (cur.hasEcRoomCodes
+              ? '已配置易校园房间：${cur.roomLabel}'
+              : '已获取 shiroJID，请点击下方「读取已绑定宿舍」或「加载校区列表」')
+        : '推荐先点上方「免抓包网页登录」自动获取登录态，留空也可随时手动记录';
+
+    await showModalBottomSheet<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('宿舍与易校园接口配置'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: buildCtrl,
-                decoration: const InputDecoration(
-                  labelText: '宿舍楼栋（如 南苑10号楼）',
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          Future<void> runBusy(String label, Future<void> Function() fn) async {
+            setLocal(() => busyMsg = label);
+            try {
+              await fn();
+            } catch (e) {
+              setLocal(() => statusMsg = '$e');
+            } finally {
+              if (ctx.mounted) setLocal(() => busyMsg = '');
+            }
+          }
+
+          Future<void> pickOption({
+            required String title,
+            required List<ECampusOption> options,
+            required void Function(ECampusOption) onPicked,
+          }) async {
+            if (options.isEmpty) return;
+            await showModalBottomSheet<void>(
+              context: ctx,
+              showDragHandle: true,
+              builder: (pCtx) => SafeArea(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          title,
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ),
+                    Flexible(
+                      child: ListView.builder(
+                        shrinkWrap: true,
+                        itemCount: options.length,
+                        itemBuilder: (_, i) => ListTile(
+                          title: Text(options[i].name),
+                          subtitle: Text('ID: ${options[i].code}'),
+                          onTap: () {
+                            Navigator.pop(pCtx);
+                            onPicked(options[i]);
+                          },
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: roomCtrl,
-                decoration: const InputDecoration(labelText: '房间号（如 512）'),
+            );
+          }
+
+          return SafeArea(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                20,
+                0,
+                20,
+                MediaQuery.viewInsetsOf(ctx).bottom + 20,
               ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: threshCtrl,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: '低电量提醒阈值（度）'),
-              ),
-              const Divider(height: 24),
-              const Text(
-                '可选：易校园 / 完美校园自动查询接口（抓包获取个人房间查询 URL 与 Token 后填写，留空可随时手动记录）',
-                style: TextStyle(fontSize: 12),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: urlCtrl,
-                decoration: const InputDecoration(
-                  labelText: '接口 URL（可选）',
-                  hintText: 'https://...',
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            '宿舍与易校园自动查电',
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                        ),
+                        if (schoolName.isNotEmpty)
+                          Chip(
+                            visualDensity: VisualDensity.compact,
+                            label: Text(schoolName),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Theme.of(
+                          ctx,
+                        ).colorScheme.primary.withValues(alpha: 0.10),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            busyMsg.isNotEmpty ? busyMsg : statusMsg,
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          const SizedBox(height: 10),
+                          SizedBox(
+                            width: double.infinity,
+                            child: FilledButton.icon(
+                              onPressed: busyMsg.isNotEmpty
+                                  ? null
+                                  : () async {
+                                      Navigator.pop(ctx);
+                                      await _openElectricityWebLogin(
+                                        context,
+                                        controller,
+                                      );
+                                    },
+                              icon: const Icon(Icons.public_rounded, size: 18),
+                              label: const Text('免抓包：从融合门户 / 易校园网页登录提取'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    const Text(
+                      '电表类型（区分照明电与空调电）',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    SegmentedButton<EcMeterType>(
+                      showSelectedIcon: false,
+                      segments: [
+                        for (final m in EcMeterType.values)
+                          ButtonSegment(value: m, label: Text(m.label)),
+                      ],
+                      selected: {meterType},
+                      onSelectionChanged: (s) =>
+                          setLocal(() => meterType = s.first),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: busyMsg.isNotEmpty
+                                ? null
+                                : () => runBusy('正在验证并读取已绑定宿舍...', () async {
+                                    final token = shiroCtrl.text.trim();
+                                    final info =
+                                        await ZutElectricityService.fetchSchoolInfo(
+                                          shiroJID: token,
+                                          platform: platform,
+                                        );
+                                    final bound =
+                                        await ZutElectricityService.queryBindRooms(
+                                          shiroJID: token,
+                                          platform: platform,
+                                          bindType: meterType.typeCode,
+                                        );
+                                    setLocal(() {
+                                      schoolName = info.schoolName;
+                                      if (bound.isNotEmpty) {
+                                        final b = bound.first;
+                                        areaId = b.areaId;
+                                        areaName = b.areaName;
+                                        buildingCode = b.buildingCode;
+                                        buildingName = b.buildingName;
+                                        floorCode = b.floorCode;
+                                        floorName = b.floorName;
+                                        roomCode = b.roomCode;
+                                        roomName = b.displayLabel;
+                                        if (b.buildingName.isNotEmpty) {
+                                          buildCtrl.text = b.buildingName;
+                                        }
+                                        if (b.roomName.isNotEmpty) {
+                                          roomCtrl.text = b.roomName;
+                                        }
+                                        statusMsg =
+                                            '已自动匹配绑定宿舍：${b.displayLabel}（${info.schoolName}）';
+                                      } else {
+                                        statusMsg =
+                                            '登录态有效（${info.schoolName}），但未查到已绑定宿舍，请点右侧「在线选房」';
+                                      }
+                                    });
+                                  }),
+                            icon: const Icon(Icons.auto_fix_high_rounded, size: 16),
+                            label: const Text('读绑定宿舍'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: busyMsg.isNotEmpty
+                                ? null
+                                : () => runBusy('正在加载易校园校区列表...', () async {
+                                    final token = shiroCtrl.text.trim();
+                                    areas =
+                                        await ZutElectricityService.queryAreas(
+                                          shiroJID: token,
+                                          platform: platform,
+                                          type: meterType.typeCode,
+                                        );
+                                    if (areas.isEmpty) {
+                                      setLocal(
+                                        () => statusMsg =
+                                            '当前电表类型未返回校区，可切换「照明/空调电」重试',
+                                      );
+                                      return;
+                                    }
+                                    await pickOption(
+                                      title: '第 1 步：选择校区 / 区域',
+                                      options: areas,
+                                      onPicked: (pickedArea) {
+                                        setLocal(() {
+                                          areaId = pickedArea.code;
+                                          areaName = pickedArea.name;
+                                          buildingCode = '';
+                                          buildingName = '';
+                                          floorCode = '';
+                                          floorName = '';
+                                          roomCode = '';
+                                          roomName = '';
+                                        });
+                                        runBusy('正在加载楼栋列表...', () async {
+                                          buildings =
+                                              await ZutElectricityService.queryBuildings(
+                                                shiroJID: token,
+                                                areaId: areaId,
+                                                platform: platform,
+                                              );
+                                          await pickOption(
+                                            title: '第 2 步：选择宿舍楼栋',
+                                            options: buildings,
+                                            onPicked: (pickedBld) {
+                                              setLocal(() {
+                                                buildingCode = pickedBld.code;
+                                                buildingName = pickedBld.name;
+                                                buildCtrl.text = pickedBld.name;
+                                              });
+                                              runBusy('正在加载楼层列表...', () async {
+                                                floors =
+                                                    await ZutElectricityService.queryFloors(
+                                                      shiroJID: token,
+                                                      areaId: areaId,
+                                                      buildingCode:
+                                                          buildingCode,
+                                                      platform: platform,
+                                                    );
+                                                await pickOption(
+                                                  title: '第 3 步：选择楼层',
+                                                  options: floors,
+                                                  onPicked: (pickedFlr) {
+                                                    setLocal(() {
+                                                      floorCode =
+                                                          pickedFlr.code;
+                                                      floorName =
+                                                          pickedFlr.name;
+                                                    });
+                                                    runBusy(
+                                                      '正在加载房间列表...',
+                                                      () async {
+                                                        rooms =
+                                                            await ZutElectricityService.queryRooms(
+                                                              shiroJID: token,
+                                                              areaId: areaId,
+                                                              buildingCode:
+                                                                  buildingCode,
+                                                              floorCode:
+                                                                  floorCode,
+                                                              platform:
+                                                                  platform,
+                                                            );
+                                                        await pickOption(
+                                                          title: '第 4 步：选择房间号',
+                                                          options: rooms,
+                                                          onPicked: (pickedRm) {
+                                                            setLocal(() {
+                                                              roomCode =
+                                                                  pickedRm.code;
+                                                              roomName =
+                                                                  pickedRm.name;
+                                                              roomCtrl.text =
+                                                                  pickedRm.name;
+                                                              statusMsg =
+                                                                  '已选定：$areaName · $buildingName · $roomName';
+                                                            });
+                                                          },
+                                                        );
+                                                      },
+                                                    );
+                                                  },
+                                                );
+                                              });
+                                            },
+                                          );
+                                        });
+                                      },
+                                    );
+                                  }),
+                            icon: const Icon(Icons.apartment_rounded, size: 16),
+                            label: const Text('在线选房'),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (roomCode.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        '已绑定房间码：校区 $areaId / 楼栋 $buildingCode / 楼层 $floorCode / 房间 $roomCode',
+                        style: Theme.of(ctx).textTheme.bodySmall,
+                      ),
+                    ],
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: buildCtrl,
+                            decoration: const InputDecoration(
+                              labelText: '宿舍楼栋（如 南苑10号楼）',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        SizedBox(
+                          width: 108,
+                          child: TextField(
+                            controller: roomCtrl,
+                            decoration: const InputDecoration(
+                              labelText: '房间号',
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: threshCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: '低电量提醒阈值（度）',
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    ExpansionTile(
+                      tilePadding: EdgeInsets.zero,
+                      title: const Text(
+                        '高级：手动填入 shiroJID / 平台 / 自定义接口',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      children: [
+                        const SizedBox(height: 6),
+                        TextField(
+                          controller: shiroCtrl,
+                          decoration: InputDecoration(
+                            labelText: '易校园 shiroJID（可直接粘贴整段 Cookie）',
+                            suffixIcon: IconButton(
+                              tooltip: '从剪贴板粘贴',
+                              icon: const Icon(Icons.paste_rounded, size: 18),
+                              onPressed: () async {
+                                final clip = await Clipboard.getData(
+                                  Clipboard.kTextPlain,
+                                );
+                                final raw = clip?.text ?? '';
+                                if (raw.isNotEmpty) {
+                                  shiroCtrl.text =
+                                      ZutElectricityService.normalizeShiroJID(
+                                        raw,
+                                      );
+                                }
+                              },
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            for (final p in ZutElectricityService.ecPlatforms)
+                              ChoiceChip(
+                                label: Text(p.label),
+                                selected: platform == p.id,
+                                onSelected: (_) =>
+                                    setLocal(() => platform = p.id),
+                              ),
+                          ],
+                        ),
+                        const Divider(height: 20),
+                        TextField(
+                          controller: urlCtrl,
+                          decoration: const InputDecoration(
+                            labelText: '自定义接口 URL（备选，留空使用易校园官方接口）',
+                            hintText: 'https://...',
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: headerCtrl,
+                          decoration: const InputDecoration(
+                            labelText: '自定义鉴权请求头（如 Token: xxx）',
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: payloadCtrl,
+                          maxLines: 2,
+                          decoration: const InputDecoration(
+                            labelText: '自定义 POST 请求体（GET 留空）',
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: () => Navigator.pop(ctx),
+                            child: const Text('取消'),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: FilledButton(
+                            onPressed: () async {
+                              await controller.updateElectricityProfile(
+                                cur.copyWith(
+                                  building: buildCtrl.text.trim(),
+                                  roomNo: roomCtrl.text.trim(),
+                                  lowThresholdKwh:
+                                      double.tryParse(threshCtrl.text.trim()) ??
+                                      15.0,
+                                  shiroJID:
+                                      ZutElectricityService.normalizeShiroJID(
+                                        shiroCtrl.text,
+                                      ),
+                                  ecPlatform: platform,
+                                  meterType: meterType,
+                                  ecSchoolName: schoolName,
+                                  ecAreaId: areaId,
+                                  ecAreaName: areaName,
+                                  ecBuildingCode: buildingCode,
+                                  ecBuildingName: buildingName,
+                                  ecFloorCode: floorCode,
+                                  ecFloorName: floorName,
+                                  ecRoomCode: roomCode,
+                                  ecRoomName: roomName,
+                                  apiEndpoint: urlCtrl.text.trim(),
+                                  authHeader: headerCtrl.text.trim(),
+                                  customPayload: payloadCtrl.text.trim(),
+                                ),
+                              );
+                              if (ctx.mounted) Navigator.pop(ctx);
+                            },
+                            child: const Text('保存配置'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: headerCtrl,
-                decoration: const InputDecoration(
-                  labelText: '鉴权请求头（如 Token: xxx）',
-                ),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: payloadCtrl,
-                maxLines: 2,
-                decoration: const InputDecoration(
-                  labelText: 'POST 请求体（JSON 或表单，GET 留空）',
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              await controller.updateElectricityProfile(
-                cur.copyWith(
-                  building: buildCtrl.text.trim(),
-                  roomNo: roomCtrl.text.trim(),
-                  lowThresholdKwh:
-                      double.tryParse(threshCtrl.text.trim()) ?? 15.0,
-                  apiEndpoint: urlCtrl.text.trim(),
-                  authHeader: headerCtrl.text.trim(),
-                  customPayload: payloadCtrl.text.trim(),
-                ),
-              );
-              if (ctx.mounted) Navigator.pop(ctx);
-            },
-            child: const Text('保存'),
-          ),
-        ],
+            ),
+          );
+        },
       ),
     );
   }

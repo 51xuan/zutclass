@@ -6,6 +6,7 @@ import android.media.MediaScannerConnection
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.webkit.CookieManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -51,6 +52,23 @@ class MainActivity : FlutterActivity() {
                 } else {
                     result.success(false)
                 }
+            } else {
+                result.notImplemented()
+            }
+        }
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "cn.edu.zut.zutclass/cookies",
+        ).setMethodCallHandler { call, result ->
+            if (call.method == "getCookies") {
+                val url = call.argument<String>("url") ?: ""
+                val cookie = if (url.isNotEmpty()) {
+                    CookieManager.getInstance().getCookie(url) ?: ""
+                } else {
+                    ""
+                }
+                result.success(cookie)
             } else {
                 result.notImplemented()
             }

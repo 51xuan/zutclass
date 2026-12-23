@@ -11,6 +11,7 @@ import '../models/electricity_model.dart';
 import '../models/exam_model.dart';
 import '../models/friend_schedule.dart';
 import '../models/grade_model.dart';
+import '../models/idle_classroom_model.dart';
 import '../models/pickup_model.dart';
 import '../models/schedule_adjustment.dart';
 import '../models/semester_stats.dart';
@@ -37,6 +38,7 @@ class AppController extends ChangeNotifier {
   static const _kAdjustments = 'zut_adjustments';
   static const _kPickups = 'zut_pickups';
   static const _kArchives = 'zut_archives';
+  static const _kIdleClassrooms = 'zut_idle_classrooms';
   static const _kWallpaperPath = 'zut_wallpaper_path';
   static const _kWallpaperOpacity = 'zut_wallpaper_opacity';
   static const _kWallpaperBlur = 'zut_wallpaper_blur';
@@ -104,6 +106,9 @@ class AppController extends ChangeNotifier {
 
   List<SemesterArchive> _archives = const [];
   List<SemesterArchive> get archives => List.unmodifiable(_archives);
+
+  IdleClassroomSnapshot? _idleClassrooms;
+  IdleClassroomSnapshot? get idleClassrooms => _idleClassrooms;
 
   String? _wallpaperPath;
   String? get wallpaperPath => _wallpaperPath;
@@ -238,6 +243,15 @@ class AppController extends ChangeNotifier {
       try {
         _electricity = ElectricityProfile.fromJson(
           Map<String, dynamic>.from(jsonDecode(elecRaw) as Map),
+        );
+      } catch (_) {}
+    }
+
+    final idleRaw = p.getString(_kIdleClassrooms);
+    if (idleRaw != null) {
+      try {
+        _idleClassrooms = IdleClassroomSnapshot.fromJson(
+          Map<String, dynamic>.from(jsonDecode(idleRaw) as Map),
         );
       } catch (_) {}
     }
@@ -664,12 +678,21 @@ class AppController extends ChangeNotifier {
     notifyListeners();
     try {
       final res = await ZutElectricityService.fetchFromProfile(_electricity);
+      if (res.roomName.isNotEmpty && _electricity.ecRoomName.isEmpty) {
+        _electricity = _electricity.copyWith(ecRoomName: res.roomName);
+      }
       await addElectricityReading(res.kwh, source: res.source);
-      return '同步成功：当前剩余 ${res.kwh.toStringAsFixed(1)} 度';
+      return '同步成功（${res.source}）：当前剩余 ${res.kwh.toStringAsFixed(1)} 度';
     } finally {
       _syncingElectricity = false;
       notifyListeners();
     }
+  }
+
+  Future<void> saveIdleClassrooms(IdleClassroomSnapshot snapshot) async {
+    _idleClassrooms = snapshot;
+    notifyListeners();
+    await _prefs?.setString(_kIdleClassrooms, jsonEncode(snapshot.toJson()));
   }
 
   // --- Tasks ---

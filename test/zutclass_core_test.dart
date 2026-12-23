@@ -1,11 +1,14 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:zutclass/core/models/course.dart';
 import 'package:zutclass/core/models/electricity_model.dart';
 import 'package:zutclass/core/models/exam_model.dart';
 import 'package:zutclass/core/models/friend_schedule.dart';
 import 'package:zutclass/core/models/grade_model.dart';
+import 'package:zutclass/core/models/idle_classroom_model.dart';
 import 'package:zutclass/core/models/pickup_model.dart';
 import 'package:zutclass/core/models/schedule_adjustment.dart';
 import 'package:zutclass/core/models/semester_stats.dart';
@@ -306,6 +309,154 @@ void main() {
       expect(stats.topBuilding, '3号教学组团');
       expect(stats.busiestWeekday, 1);
       expect(stats.totalCredits, 6);
+    });
+  });
+
+  group('ECampusElectricity port & IdleClassroomSnapshot', () {
+    test('normalizes raw Cookie string to shiroJID token', () {
+      expect(
+        ZutElectricityService.normalizeShiroJID(
+          'foo=1; shiroJID=abc-123-xyz; path=/',
+        ),
+        'abc-123-xyz',
+      );
+      expect(
+        ZutElectricityService.normalizeShiroJID('  token-999  '),
+        'token-999',
+      );
+    });
+
+    test('queries ECampus hierarchy, surplus, and handles 233/598 errors', () async {
+      final client = MockClient((req) async {
+        expect(req.headers['Cookie'], 'shiroJID=demo-token');
+        final path = req.url.path;
+        if (path.endsWith('/getCoutomConfig')) {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {'schoolCode': '10465', 'schoolName': '中原工学院'},
+            }),
+            200,
+          );
+        }
+        if (path.endsWith('/queryBind')) {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'rows': [
+                {
+                  'areaId': 'A1',
+                  'areaName': '龙湖校区',
+                  'buildingCode': 'B10',
+                  'buildingName': '南苑10号楼',
+                  'floorCode': 'F5',
+                  'floorName': '5层',
+                  'roomCode': 'R512',
+                  'displayRoomName': '南苑10号楼-512',
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        if (path.endsWith('/queryRoomSurplus')) {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {
+                'surplus': 46.8,
+                'amount': 28.08,
+                'displayRoomName': '南苑10号楼-512',
+              },
+            }),
+            200,
+          );
+        }
+        return http.Response('{"success":false,"statusCode":233}', 200);
+      });
+
+      final school = await ZutElectricityService.fetchSchoolInfo(
+        shiroJID: 'demo-token',
+        client: client,
+      );
+      expect(school.schoolName, '中原工学院');
+
+      // Auto-discovers bound dorm when only shiroJID is filled
+      const profile = ElectricityProfile(shiroJID: 'demo-token');
+      final res = await ZutElectricityService.fetchFromProfile(
+        profile,
+        client: client,
+      );
+      expect(res.kwh, closeTo(46.8, 0.01));
+      expect(res.roomName, '南苑10号楼-512');
+
+      // Token expired (statusCode 233)
+      final expiredClient = MockClient(
+        (_) async => http.Response(
+          jsonEncode({'success': false, 'statusCode': 233, 'message': ''}),
+          200,
+        ),
+      );
+      await expectLater(
+        () => ZutElectricityService.queryAreas(
+          shiroJID: 'expired',
+          client: expiredClient,
+        ),
+        throwsA(
+          isA<ECampusException>().having(
+            (e) => e.statusCode,
+            'statusCode',
+            233,
+          ),
+        ),
+      );
+
+      // Non-JSON / container error (598)
+      final htmlClient = MockClient(
+        (_) async => http.Response('<html>容器不存在</html>', 200),
+      );
+      await expectLater(
+        () => ZutElectricityService.queryAreas(
+          shiroJID: 'expired',
+          client: htmlClient,
+        ),
+        throwsA(
+          isA<ECampusException>().having(
+            (e) => e.statusCode,
+            'statusCode',
+            598,
+          ),
+        ),
+      );
+    });
+
+    test('filters extracted ZUT idle classrooms by section range', () {
+      final snap = IdleClassroomSnapshot.fromJson({
+        'buildingName': '龙湖校区3号教学楼',
+        'dateText': '2026年12月23日',
+        'fetchedAt': '2026-12-23T13:20:00',
+        'rooms': [
+          {
+            'name': '3号教学楼0102',
+            'busySections': [
+              true, true, true, false,
+              true, true, true, true,
+              false, false,
+            ],
+          },
+          {
+            'name': '3号教学楼0102右',
+            'busySections': [
+              false, false, false, false,
+              false, false, false, false,
+              false, false,
+            ],
+          },
+        ],
+      });
+      expect(snap.freeRoomsForRange(1, 2), hasLength(1));
+      expect(snap.freeRoomsForRange(1, 2).first.name, '3号教学楼0102右');
+      expect(snap.freeRoomsForRange(9, 10), hasLength(2));
     });
   });
 }

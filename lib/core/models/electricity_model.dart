@@ -1,5 +1,22 @@
 import 'dart:math' as math;
 
+/// Electricity meter type for 易校园 (`queryArea` / `queryBind` `type` param).
+enum EcMeterType {
+  lighting('照明 / 综合电', 1),
+  airConditioner('空调 / 副表电', 2);
+
+  const EcMeterType(this.label, this.typeCode);
+  final String label;
+  final int typeCode;
+
+  static EcMeterType fromName(String? name) {
+    for (final v in values) {
+      if (v.name == name) return v;
+    }
+    return EcMeterType.lighting;
+  }
+}
+
 class ElectricityReading {
   const ElectricityReading({
     required this.kwh,
@@ -35,6 +52,18 @@ class ElectricityProfile {
     this.roomNo = '512',
     this.lowThresholdKwh = 15.0,
     this.channelName = '易校园 / 完美校园',
+    this.shiroJID = '',
+    this.ecPlatform = 'DING_TALK_H5',
+    this.meterType = EcMeterType.lighting,
+    this.ecSchoolName = '',
+    this.ecAreaId = '',
+    this.ecAreaName = '',
+    this.ecBuildingCode = '',
+    this.ecBuildingName = '',
+    this.ecFloorCode = '',
+    this.ecFloorName = '',
+    this.ecRoomCode = '',
+    this.ecRoomName = '',
     this.apiEndpoint = '',
     this.authHeader = '',
     this.customPayload = '',
@@ -45,13 +74,42 @@ class ElectricityProfile {
   final String roomNo;
   final double lowThresholdKwh;
   final String channelName;
+
+  // ECampus (application.xiaofubao.com/app/electric/*) native configuration
+  final String shiroJID;
+  final String ecPlatform;
+  final EcMeterType meterType;
+  final String ecSchoolName;
+  final String ecAreaId;
+  final String ecAreaName;
+  final String ecBuildingCode;
+  final String ecBuildingName;
+  final String ecFloorCode;
+  final String ecFloorName;
+  final String ecRoomCode;
+  final String ecRoomName;
+
+  // Legacy / advanced custom HTTP endpoint fallback
   final String apiEndpoint;
   final String authHeader;
   final String customPayload;
+
   final List<ElectricityReading> readings;
 
-  String get roomLabel =>
-      building.isEmpty ? roomNo : '$building · $roomNo';
+  bool get hasEcAuth => shiroJID.trim().isNotEmpty;
+
+  bool get hasEcRoomCodes =>
+      ecAreaId.trim().isNotEmpty &&
+      ecBuildingCode.trim().isNotEmpty &&
+      ecFloorCode.trim().isNotEmpty &&
+      ecRoomCode.trim().isNotEmpty;
+
+  bool get hasCustomEndpoint => apiEndpoint.trim().isNotEmpty;
+
+  String get roomLabel {
+    if (ecRoomName.trim().isNotEmpty) return ecRoomName.trim();
+    return building.isEmpty ? roomNo : '$building · $roomNo';
+  }
 
   ElectricityReading? get latest => readings.isEmpty ? null : sortedReadings.last;
 
@@ -116,6 +174,18 @@ class ElectricityProfile {
     String? roomNo,
     double? lowThresholdKwh,
     String? channelName,
+    String? shiroJID,
+    String? ecPlatform,
+    EcMeterType? meterType,
+    String? ecSchoolName,
+    String? ecAreaId,
+    String? ecAreaName,
+    String? ecBuildingCode,
+    String? ecBuildingName,
+    String? ecFloorCode,
+    String? ecFloorName,
+    String? ecRoomCode,
+    String? ecRoomName,
     String? apiEndpoint,
     String? authHeader,
     String? customPayload,
@@ -126,6 +196,18 @@ class ElectricityProfile {
       roomNo: roomNo ?? this.roomNo,
       lowThresholdKwh: lowThresholdKwh ?? this.lowThresholdKwh,
       channelName: channelName ?? this.channelName,
+      shiroJID: shiroJID ?? this.shiroJID,
+      ecPlatform: ecPlatform ?? this.ecPlatform,
+      meterType: meterType ?? this.meterType,
+      ecSchoolName: ecSchoolName ?? this.ecSchoolName,
+      ecAreaId: ecAreaId ?? this.ecAreaId,
+      ecAreaName: ecAreaName ?? this.ecAreaName,
+      ecBuildingCode: ecBuildingCode ?? this.ecBuildingCode,
+      ecBuildingName: ecBuildingName ?? this.ecBuildingName,
+      ecFloorCode: ecFloorCode ?? this.ecFloorCode,
+      ecFloorName: ecFloorName ?? this.ecFloorName,
+      ecRoomCode: ecRoomCode ?? this.ecRoomCode,
+      ecRoomName: ecRoomName ?? this.ecRoomName,
       apiEndpoint: apiEndpoint ?? this.apiEndpoint,
       authHeader: authHeader ?? this.authHeader,
       customPayload: customPayload ?? this.customPayload,
@@ -138,6 +220,18 @@ class ElectricityProfile {
     'roomNo': roomNo,
     'lowThresholdKwh': lowThresholdKwh,
     'channelName': channelName,
+    'shiroJID': shiroJID,
+    'ecPlatform': ecPlatform,
+    'meterType': meterType.name,
+    'ecSchoolName': ecSchoolName,
+    'ecAreaId': ecAreaId,
+    'ecAreaName': ecAreaName,
+    'ecBuildingCode': ecBuildingCode,
+    'ecBuildingName': ecBuildingName,
+    'ecFloorCode': ecFloorCode,
+    'ecFloorName': ecFloorName,
+    'ecRoomCode': ecRoomCode,
+    'ecRoomName': ecRoomName,
     'apiEndpoint': apiEndpoint,
     'authHeader': authHeader,
     'customPayload': customPayload,
@@ -159,6 +253,18 @@ class ElectricityProfile {
       roomNo: '${json['roomNo'] ?? '512'}',
       lowThresholdKwh: (json['lowThresholdKwh'] as num?)?.toDouble() ?? 15.0,
       channelName: '${json['channelName'] ?? '易校园 / 完美校园'}',
+      shiroJID: '${json['shiroJID'] ?? ''}',
+      ecPlatform: '${json['ecPlatform'] ?? 'DING_TALK_H5'}',
+      meterType: EcMeterType.fromName(json['meterType'] as String?),
+      ecSchoolName: '${json['ecSchoolName'] ?? ''}',
+      ecAreaId: '${json['ecAreaId'] ?? ''}',
+      ecAreaName: '${json['ecAreaName'] ?? ''}',
+      ecBuildingCode: '${json['ecBuildingCode'] ?? ''}',
+      ecBuildingName: '${json['ecBuildingName'] ?? ''}',
+      ecFloorCode: '${json['ecFloorCode'] ?? ''}',
+      ecFloorName: '${json['ecFloorName'] ?? ''}',
+      ecRoomCode: '${json['ecRoomCode'] ?? ''}',
+      ecRoomName: '${json['ecRoomName'] ?? ''}',
       apiEndpoint: '${json['apiEndpoint'] ?? ''}',
       authHeader: '${json['authHeader'] ?? ''}',
       customPayload: '${json['customPayload'] ?? ''}',
