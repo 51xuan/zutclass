@@ -14,6 +14,7 @@ import 'ui/screens/study_screen.dart';
 import 'ui/screens/today_screen.dart';
 import 'ui/screens/week_schedule_screen.dart';
 import 'ui/widgets/glass_card.dart';
+import 'ui/widgets/liquid_glass_dock.dart';
 
 class ZutClassApp extends StatelessWidget {
   const ZutClassApp({super.key});
@@ -102,6 +103,14 @@ class _MainShellState extends State<MainShell> {
         setState(() => _index = 0);
     }
   }
+
+  static const _dockItems = [
+    LiquidDockItem(label: '档案', kind: DockIconKind.archive),
+    LiquidDockItem(label: '课表', kind: DockIconKind.schedule),
+    LiquidDockItem(label: '学习', kind: DockIconKind.study),
+    LiquidDockItem(label: '校园', kind: DockIconKind.campus),
+    LiquidDockItem(label: '设置', kind: DockIconKind.settings),
+  ];
 
   static const _tabs = [
     (label: '档案', icon: Icons.layers_outlined, active: Icons.layers_rounded),
@@ -241,139 +250,40 @@ class _MainShellState extends State<MainShell> {
                   ],
                 ),
               Expanded(
-                child: IndexedStack(index: _index, children: pages),
+                child: IndexedStack(
+                  index: _index,
+                  children: [
+                    for (var i = 0; i < pages.length; i++)
+                      AnimatedOpacity(
+                        duration: const Duration(milliseconds: 220),
+                        curve: Curves.easeOutCubic,
+                        opacity: i == _index ? 1.0 : 0.0,
+                        child: AnimatedScale(
+                          duration: const Duration(milliseconds: 260),
+                          curve: Curves.easeOutCubic,
+                          scale: i == _index ? 1.0 : 0.985,
+                          child: pages[i],
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ],
           ),
           bottomNavigationBar: wide
               ? null
-              : _buildObsidianGlassDock(context, controller),
+              : LiquidGlassDock(
+                  items: _dockItems,
+                  selectedIndex: _index,
+                  useBlur: controller.glassEffect,
+                  onSelect: (i) {
+                    if (i == _index) return;
+                    setState(() => _index = i);
+                  },
+                ),
         ),
       ],
       ),
-    );
-  }
-
-  Widget _buildObsidianGlassDock(
-    BuildContext context,
-    AppController controller,
-  ) {
-    final scheme = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final useBlur = controller.glassEffect;
-
-    Widget bar = Container(
-      height: 60,
-      decoration: BoxDecoration(
-        gradient: isDark
-            ? LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  const Color(0xFF171D1A).withValues(alpha: useBlur ? 0.84 : 0.97),
-                  const Color(0xFF0C100E).withValues(alpha: useBlur ? 0.90 : 0.99),
-                ],
-              )
-            : null,
-        color: isDark
-            ? null
-            : Colors.white.withValues(alpha: useBlur ? 0.88 : 0.98),
-        borderRadius: BorderRadius.circular(30),
-        border: Border.all(
-          color: (isDark ? Colors.white : Colors.black).withValues(
-            alpha: isDark ? 0.14 : 0.08,
-          ),
-          width: 0.95,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: (isDark ? Colors.black : const Color(0xFF3A527A)).withValues(
-              alpha: isDark ? 0.56 : 0.11,
-            ),
-            blurRadius: 28,
-            offset: const Offset(0, 10),
-          ),
-        ],
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      child: Row(
-        children: [
-          for (var i = 0; i < _tabs.length; i++)
-            Expanded(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => setState(() => _index = i),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 220),
-                  curve: Curves.easeOutCubic,
-                  decoration: BoxDecoration(
-                    color: _index == i
-                        ? scheme.primary.withValues(alpha: isDark ? 0.18 : 0.12)
-                        : Colors.transparent,
-                    borderRadius: BorderRadius.circular(24),
-                    border: _index == i
-                        ? Border.all(
-                            color: scheme.primary.withValues(
-                              alpha: isDark ? 0.45 : 0.25,
-                            ),
-                            width: 0.85,
-                          )
-                        : null,
-                    boxShadow: _index == i && isDark
-                        ? [
-                            BoxShadow(
-                              color: scheme.primary.withValues(alpha: 0.22),
-                              blurRadius: 14,
-                            ),
-                          ]
-                        : null,
-                  ),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        _index == i ? _tabs[i].active : _tabs[i].icon,
-                        size: 20,
-                        color: _index == i
-                            ? scheme.primary
-                            : scheme.onSurfaceVariant.withValues(alpha: 0.72),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        _tabs[i].label,
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: _index == i
-                              ? FontWeight.w700
-                              : FontWeight.w500,
-                          color: _index == i
-                              ? scheme.primary
-                              : scheme.onSurfaceVariant.withValues(alpha: 0.72),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-
-    if (useBlur) {
-      bar = ClipRRect(
-        borderRadius: BorderRadius.circular(30),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-          child: bar,
-        ),
-      );
-    }
-
-    return SafeArea(
-      top: false,
-      minimum: const EdgeInsets.fromLTRB(18, 0, 18, 12),
-      child: bar,
     );
   }
 }

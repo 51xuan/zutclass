@@ -43,6 +43,15 @@ class ElectricityWebExtractResult {
   bool get hasAnyData => kwh != null || shiroJID.isNotEmpty;
 }
 
+/// Returned by `ZutJwWebViewScreen(mode: ZutPortalMode.grades)` so callers know
+/// whether to merge with or replace existing grade records.
+class GradeExtractResult {
+  const GradeExtractResult({required this.grades, this.merge = false});
+
+  final List<GradeRecord> grades;
+  final bool merge;
+}
+
 /// Unified interactive WebView for official Zhongyuan University of Technology
 /// Wisedu Ehall portals:
 /// - `schedule` (`wdkb`): returns `List<Course>`
@@ -62,7 +71,7 @@ class ZutJwWebViewScreen extends StatefulWidget {
 }
 
 class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
-  static const _buildTag = 'v3.1.0';
+  static const _buildTag = 'v3.4.0';
   static const _cookieChannel = MethodChannel('cn.edu.zut.zutclass/cookies');
 
   late final WebViewController _controller;
@@ -151,6 +160,7 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
     window.__zutCapturedGrades = [];
     window.__zutCapturedExams = [];
     window.__zutCapturedElec = {};
+    window.__zutGradeApi = null;
     window.__zutSeenC = {};
     window.__zutSeenG = {};
     window.__zutSeenE = {};
@@ -193,11 +203,12 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
       } catch (_) {}
     }
 
-    function collectFromJson(parsed) {
+    function collectFromJson(parsed, reqUrl, reqBody) {
       if (!parsed || typeof parsed !== 'object') return;
       var d = parsed.datas || parsed;
       if (!d || typeof d !== 'object') return;
       var keys = Object.keys(d);
+      var sawGrade = false;
       for (var i = 0; i < keys.length; i++) {
         var bucket = d[keys[i]];
         var rows = Array.isArray(bucket) ? bucket : (bucket && Array.isArray(bucket.rows) ? bucket.rows : null);
@@ -212,7 +223,8 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
           }
           // Grade row
           if ((r.KCM || r.KCMC) && (r.ZCJ !== undefined || r.XSZCJMC !== undefined || r.DJCJMC !== undefined || r.XFJD !== undefined)) {
-            var gk = [r.XNXQDM||'', r.KCM||r.KCMC||'', r.ZCJ||r.XSZCJMC||r.DJCJMC||''].join('|');
+            sawGrade = true;
+            var gk = [r.XNXQDM||'', r.KCH||'', r.KCM||r.KCMC||'', r.ZCJ||r.XSZCJMC||r.DJCJMC||''].join('|');
             if (!window.__zutSeenG[gk]) { window.__zutSeenG[gk] = true; window.__zutCapturedGrades.push(r); }
           }
           // Exam row
@@ -221,6 +233,9 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
             if (!window.__zutSeenE[ek]) { window.__zutSeenE[ek] = true; window.__zutCapturedExams.push(r); }
           }
         }
+      }
+      if (sawGrade && reqUrl) {
+        window.__zutGradeApi = { url: String(reqUrl), body: String(reqBody || '') };
       }
     }
 
@@ -237,7 +252,7 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
           if (this.responseText) {
             captureElectric(this.__zutUrl, this.__zutBody, this.responseText);
             if (this.responseText.indexOf('"rows"') >= 0) {
-              collectFromJson(JSON.parse(this.responseText));
+              collectFromJson(JSON.parse(this.responseText), this.__zutUrl, this.__zutBody);
             }
           }
         } catch (_) {}
@@ -256,7 +271,7 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
               if (txt) {
                 captureElectric(reqUrl, reqBody, txt);
                 if (txt.indexOf('"rows"') >= 0) {
-                  try { collectFromJson(JSON.parse(txt)); } catch (_) {}
+                  try { collectFromJson(JSON.parse(txt), reqUrl, reqBody); } catch (_) {}
                 }
               }
             }).catch(function(){});
@@ -603,30 +618,183 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
 (async function() {
   function send(obj) { try { ZutBridge.postMessage(JSON.stringify(obj)); } catch (_) {} }
   try {
-    if (window.__zutCapturedGrades && window.__zutCapturedGrades.length > 0) {
-      send({ok: true, source: 'capture', payload: window.__zutCapturedGrades});
-      return;
-    }
     const href = window.location.href;
     const match = href.match(/^(https?:\/\/[^#?]+?\/sys\/cjcx\/)/i);
     const base = match ? match[1] : '/jwapp/sys/cjcx/';
-    const headers = {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest'};
-    const body = 'pageSize=300&pageNumber=1';
-    for (const ep of ['modules/cjcx/xscjcx.do', 'modules/cjcx/xscjcx_dqxnxq.do']) {
-      try {
-        const r = await fetch(base + ep, {method: 'POST', credentials: 'include', headers, body});
-        if (!r.ok) continue;
-        const j = await r.json();
-        const d = j && j.datas;
-        if (!d) continue;
-        for (const k of Object.keys(d)) {
-          const rows = d[k] && d[k].rows;
-          if (Array.isArray(rows) && rows.length > 0) {
-            send({ok: true, source: 'api', payload: rows});
-            return;
-          }
+    const headers = {
+      'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+      'X-Requested-With': 'XMLHttpRequest'
+    };
+
+    const merged = [];
+    const seen = new Set();
+    const termsSeen = new Set();
+
+    function addRows(rows) {
+      if (!Array.isArray(rows)) return 0;
+      let added = 0;
+      for (const r of rows) {
+        if (!r || typeof r !== 'object') continue;
+        if (!(r.KCM || r.KCMC)) continue;
+        if (r.ZCJ === undefined && r.XSZCJMC === undefined && r.DJCJMC === undefined && r.XFJD === undefined) continue;
+        const term = String(r.XNXQDM || r.XNXQDM_DISPLAY || '');
+        const key = [term, r.KCH || '', r.KCM || r.KCMC || '', r.ZCJ || r.XSZCJMC || r.DJCJMC || ''].join('|');
+        if (!seen.has(key)) {
+          seen.add(key);
+          merged.push(r);
+          added++;
         }
+        if (term) termsSeen.add(term);
+      }
+      return added;
+    }
+
+    function extractBucket(json) {
+      const d = json && (json.datas || json);
+      if (!d || typeof d !== 'object') return { rows: [], totalSize: 0 };
+      for (const k of Object.keys(d)) {
+        const b = d[k];
+        if (b && Array.isArray(b.rows)) {
+          return { rows: b.rows, totalSize: Number(b.totalSize || b.rows.length) };
+        }
+        if (Array.isArray(b)) {
+          return { rows: b, totalSize: b.length };
+        }
+      }
+      return { rows: [], totalSize: 0 };
+    }
+
+    async function fetchAllPages(url, baseParams) {
+      let totalAdded = 0;
+      for (let page = 1; page <= 5; page++) {
+        const params = new URLSearchParams(baseParams);
+        params.set('pageSize', '500');
+        params.set('pageNumber', String(page));
+        try {
+          const r = await fetch(url, { method: 'POST', credentials: 'include', headers, body: params.toString() });
+          if (!r.ok) break;
+          const j = await r.json();
+          const { rows, totalSize } = extractBucket(j);
+          if (!rows.length) break;
+          totalAdded += addRows(rows);
+          if (rows.length < 500 || page * 500 >= totalSize) break;
+        } catch (_) {
+          break;
+        }
+      }
+      return totalAdded;
+    }
+
+    // 1. Seed with any rows already captured on page load
+    if (window.__zutCapturedGrades && window.__zutCapturedGrades.length > 0) {
+      addRows(window.__zutCapturedGrades);
+    }
+
+    // 2. Replay the exact grade API URL captured by XHR/fetch hooks with term filter stripped
+    const capturedApi = window.__zutGradeApi;
+    if (capturedApi && capturedApi.url) {
+      const stripped = new URLSearchParams(capturedApi.body || '');
+      stripped.delete('XNXQDM');
+      stripped.delete('xnxqdm');
+      const qsRaw = stripped.get('querySetting');
+      if (qsRaw) {
+        try {
+          const arr = JSON.parse(qsRaw);
+          if (Array.isArray(arr)) {
+            const cleaned = arr.filter(function(item) {
+              return !(item && String(item.name || '').toUpperCase() === 'XNXQDM');
+            });
+            stripped.set('querySetting', JSON.stringify(cleaned));
+          }
+        } catch (_) {
+          stripped.set('querySetting', '[]');
+        }
+      } else {
+        stripped.set('querySetting', '[]');
+      }
+      await fetchAllPages(capturedApi.url, stripped);
+      // Also try without querySetting at all (some Wisedu versions ignore empty querySetting)
+      const plain = new URLSearchParams();
+      plain.set('*order', '-XNXQDM,-KCH,-KXH');
+      await fetchAllPages(capturedApi.url, plain);
+    }
+
+    // 3. Query standard Wisedu Ehall all-semester endpoints directly
+    const allEndpoints = [
+      base + 'modules/cjcx/xscjcx.do',
+      base + 'modules/cjcx/xscjcx_ls.do',
+      base + 'modules/cjcx/cxxscj.do',
+      base + 'modules/cjcx/xscjcx_dqxnxq.do'
+    ];
+    for (const ep of allEndpoints) {
+      const p1 = new URLSearchParams();
+      p1.set('querySetting', '[]');
+      p1.set('*order', '-XNXQDM,-KCH,-KXH');
+      await fetchAllPages(ep, p1);
+      if (termsSeen.size <= 1) {
+        await fetchAllPages(ep, new URLSearchParams());
+      }
+    }
+
+    // 4. If the server still returned <= 1 term (e.g. mobile endpoint requires explicit XNXQDM),
+    //    discover all terms and query each term in small parallel batches.
+    if (termsSeen.size <= 1) {
+      const candidateTerms = new Set();
+      // Try official term-list endpoints
+      for (const tep of [
+        base + 'modules/cjcx/xnxqcx.do',
+        base + 'modules/cjcx/cxkxnxq.do',
+        base + 'modules/cjcx/dqxnxq.do'
+      ]) {
+        try {
+          const r = await fetch(tep, { method: 'POST', credentials: 'include', headers, body: 'pageSize=100&pageNumber=1' });
+          if (!r.ok) continue;
+          const j = await r.json();
+          const { rows } = extractBucket(j);
+          for (const row of rows) {
+            const dm = row && (row.DM || row.XNXQDM || row.id);
+            if (dm && /^20\d{2}-20\d{2}-[12]$/.test(String(dm))) candidateTerms.add(String(dm));
+          }
+        } catch (_) {}
+      }
+      // Scan page HTML/options for term codes
+      try {
+        const htmlMatches = (document.body ? document.body.innerHTML : '').match(/20\d{2}-20\d{2}-[12]/g) || [];
+        for (const m of htmlMatches) candidateTerms.add(m);
       } catch (_) {}
+      // Add recent 5 academic years as safe fallback
+      const nowYear = new Date().getFullYear();
+      for (let y = nowYear; y >= nowYear - 5; y--) {
+        candidateTerms.add(y + '-' + (y + 1) + '-1');
+        candidateTerms.add(y + '-' + (y + 1) + '-2');
+      }
+
+      const queryUrl = (capturedApi && capturedApi.url) ? capturedApi.url : (base + 'modules/cjcx/xscjcx.do');
+      const termList = Array.from(candidateTerms).filter(function(t) { return !termsSeen.has(t); });
+      for (let i = 0; i < termList.length; i += 3) {
+        const batch = termList.slice(i, i + 3);
+        await Promise.all(batch.map(async function(term) {
+          const pDirect = new URLSearchParams();
+          pDirect.set('XNXQDM', term);
+          const added = await fetchAllPages(queryUrl, pDirect);
+          if (added === 0) {
+            const pQs = new URLSearchParams();
+            pQs.set('querySetting', JSON.stringify([{ name: 'XNXQDM', value: term, linkOpt: 'and', builder: 'equal' }]));
+            await fetchAllPages(queryUrl, pQs);
+          }
+        }));
+      }
+    }
+
+    if (merged.length > 0) {
+      send({
+        ok: true,
+        source: 'all_terms',
+        termCount: termsSeen.size,
+        terms: Array.from(termsSeen).sort(),
+        payload: merged
+      });
+      return;
     }
     send({ok: false, error: '请先在融合门户中搜索并点开「成绩查询 / 我的成绩」，看到成绩列表后再点下方提取按钮'});
   } catch (e) { send({ok: false, error: String(e)}); }
@@ -635,8 +803,8 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
 
     await _controller.runJavaScript(gradesJs);
     final raw = await completer.future.timeout(
-      const Duration(seconds: 8),
-      onTimeout: () => jsonEncode({'ok': false, 'error': '成绩提取超时，请重试'}),
+      const Duration(seconds: 18),
+      onTimeout: () => jsonEncode({'ok': false, 'error': '历年成绩拉取超时，请重试'}),
     );
     final decoded = _decodeJsResult(raw);
     if (decoded == null || decoded['ok'] != true) {
@@ -655,27 +823,46 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
     }
     if (!mounted) return;
     final summary = GpaSummary.compute(grades);
-    final confirmed = await showDialog<bool>(
+    final termNames = summary.byTerm.map((e) => e.term).toList();
+    final termsHint = termNames.isEmpty
+        ? ''
+        : '\n覆盖学期（${termNames.length} 个）：${termNames.join('、')}';
+    final singleTermTip = termNames.length <= 1
+        ? '\n\n提示：如果教务系统页面里切到了单个学期，可在页面上方切换其他学期后再次点击提取，选择「合并导入」即可累加所有学期。'
+        : '';
+
+    final action = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('已提取 ${grades.length} 门成绩'),
         content: Text(
-          '加权 GPA：${summary.weightedGpa.toStringAsFixed(2)}\n加权均分：${summary.weightedScore.toStringAsFixed(1)}\n总计学分：${summary.totalCredits.toStringAsFixed(1)}',
+          '加权 GPA：${summary.weightedGpa.toStringAsFixed(2)}\n'
+          '加权均分：${summary.weightedScore.toStringAsFixed(1)}\n'
+          '总计学分：${summary.totalCredits.toStringAsFixed(1)}'
+          '$termsHint'
+          '$singleTermTip',
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
+            onPressed: () => Navigator.pop(ctx, null),
             child: const Text('取消'),
           ),
+          OutlinedButton(
+            onPressed: () => Navigator.pop(ctx, 'merge'),
+            child: const Text('合并导入'),
+          ),
           FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('导入成绩单'),
+            onPressed: () => Navigator.pop(ctx, 'replace'),
+            child: const Text('覆盖导入'),
           ),
         ],
       ),
     );
-    if (confirmed == true && mounted) {
-      Navigator.pop<List<GradeRecord>>(context, grades);
+    if (action != null && mounted) {
+      Navigator.pop<GradeExtractResult>(
+        context,
+        GradeExtractResult(grades: grades, merge: action == 'merge'),
+      );
     }
   }
 

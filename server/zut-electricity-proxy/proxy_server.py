@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 EC_BASE = "https://application.xiaofubao.com/app/electric"
 SHIRO_JID = os.environ.get("SHIRO_JID", "").strip()
-EC_PLATFORM = os.environ.get("EC_PLATFORM", "DING_TALK_H5").strip()
+EC_PLATFORM = os.environ.get("EC_PLATFORM", "").strip()
 PORT = int(os.environ.get("PORT", "8787"))
 
 _CACHE = {}
@@ -31,7 +31,10 @@ def call_ecampus(endpoint: str, params: dict) -> dict:
             "statusCode": 233,
             "message": "中转服务尚未设置 SHIRO_JID 环境变量",
         }
-    body = urllib.parse.urlencode({**params, "platform": EC_PLATFORM}).encode("utf-8")
+    payload = dict(params)
+    if EC_PLATFORM:
+        payload["platform"] = EC_PLATFORM
+    body = urllib.parse.urlencode(payload).encode("utf-8")
     req = urllib.request.Request(
         f"{EC_BASE}/{endpoint}",
         data=body,
@@ -120,12 +123,16 @@ class RelayHandler(BaseHTTPRequestHandler):
             })
 
         if path == "/api/areas":
-            t = qs.get("type", "1")
+            t = qs.get("type", "3")
+            if t == "1":
+                t = "3"
             ck = f"areas:{t}"
             hit = get_cached(ck)
             if hit:
                 return self._send_json(hit)
-            res = call_ecampus("queryArea", {"type": t})
+            res = call_ecampus("queryArea", {"type": t} if t else {})
+            if res["ok"] and not (res["raw"].get("rows") or []):
+                res = call_ecampus("queryArea", {})
             if not res["ok"]:
                 return self._send_json(res)
             out = {
@@ -211,18 +218,21 @@ class RelayHandler(BaseHTTPRequestHandler):
             rm = qs.get("roomCode", "")
             if not all((area_id, bld, flr, rm)):
                 return self._send_json({"ok": False, "message": "缺少房间查询参数"}, 400)
-            res = call_ecampus(
-                "queryRoomSurplus",
-                {"areaId": area_id, "buildingCode": bld, "floorCode": flr, "roomCode": rm},
-            )
+            req_params = {"areaId": area_id, "buildingCode": bld, "floorCode": flr, "roomCode": rm}
+            res = call_ecampus("queryISIMSRoomSurplus", req_params)
+            if not res["ok"] and res.get("statusCode") == 203:
+                res = call_ecampus("queryRoomSurplus", req_params)
             if not res["ok"]:
                 return self._send_json(res)
-            d = res["raw"].get("data") or {}
+            raw = res["raw"] or {}
+            d = raw.get("data") or {}
+            rows = raw.get("rows") or d.get("surplusList") or d.get("rows") or []
+            first = rows[0] if rows and isinstance(rows[0], dict) else {}
             return self._send_json({
                 "ok": True,
-                "surplus": d.get("surplus"),
-                "amount": d.get("amount"),
-                "roomName": d.get("displayRoomName") or d.get("roomName") or "",
+                "surplus": d.get("surplus") if d.get("surplus") is not None else first.get("surplus"),
+                "amount": d.get("amount") if d.get("amount") is not None else first.get("amount"),
+                "roomName": d.get("displayRoomName") or d.get("roomName") or first.get("displayRoomName") or first.get("roomName") or "",
             })
 
         return self._send_json({"ok": False, "message": "接口路径不存在"}, 404)

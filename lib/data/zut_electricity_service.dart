@@ -102,10 +102,10 @@ class ZutElectricityService {
       'https://application.xiaofubao.com/app/electric';
 
   static const List<({String id, String label})> ecPlatforms = [
-    (id: 'DING_TALK_H5', label: '钉钉 H5（推荐）'),
+    (id: '', label: '易校园 App（中工推荐）'),
+    (id: 'DING_TALK_H5', label: '钉钉 H5'),
     (id: 'WECHAT_H5', label: '微信小程序 / H5'),
     (id: 'ALIPAY_H5', label: '支付宝 H5'),
-    (id: 'YXY_APP', label: '易校园 App'),
   ];
 
   /// Clean `shiroJID=...` if user pasted a full Cookie line.
@@ -136,10 +136,10 @@ class ZutElectricityService {
     }
 
     final url = Uri.parse('$ecBaseUrl/$uriPath');
-    final bodyParams = <String, String>{
-      ...params,
-      'platform': platform.trim().isEmpty ? 'DING_TALK_H5' : platform.trim(),
-    };
+    final bodyParams = <String, String>{...params};
+    if (platform.trim().isNotEmpty) {
+      bodyParams['platform'] = platform.trim();
+    }
 
     final headers = <String, String>{
       'Cookie': 'shiroJID=$token',
@@ -190,6 +190,7 @@ class ZutElectricityService {
       final statusCode = _parseInt(decoded['statusCode']);
       final serverMsg = '${decoded['message'] ?? ''}'.trim();
       if (statusCode == 233 ||
+          statusCode == 204 ||
           serverMsg.contains('登录') ||
           serverMsg.contains('失效') ||
           serverMsg.contains('过期')) {
@@ -539,7 +540,7 @@ class ZutElectricityService {
     ].where((e) => e.code.isNotEmpty).toList();
   }
 
-  /// `queryRoomSurplus` -> fetch live remaining electricity / balance for room.
+  /// `queryRoomSurplus` -> tries ZUT's `queryISIMSRoomSurplus` first, then `queryRoomSurplus`.
   static Future<ElectricityFetchResult> queryRoomSurplus({
     String shiroJID = '',
     String proxyUrl = '',
@@ -547,7 +548,7 @@ class ZutElectricityService {
     required String buildingCode,
     required String floorCode,
     required String roomCode,
-    String platform = 'DING_TALK_H5',
+    String platform = '',
     String sourceLabel = '易校园自动同步',
     http.Client? client,
   }) async {
@@ -565,7 +566,11 @@ class ZutElectricityService {
       );
       final surplusVal = _parseDouble(json['surplus']);
       final amountVal = _parseDouble(json['amount']);
-      final value = surplusVal ?? amountVal;
+      final value =
+          surplusVal ??
+          amountVal ??
+          _findNumericKey(json['rawData']) ??
+          _findNumericKey(json['rawRows']);
       if (value == null) {
         throw const ECampusException('中转服务返回成功，但未包含有效电量/余额数值');
       }
@@ -576,25 +581,42 @@ class ZutElectricityService {
         source: sourceLabel,
       );
     }
-    final json = await _ecRequest(
-      'queryRoomSurplus',
-      {
-        'areaId': areaId,
-        'buildingCode': buildingCode,
-        'floorCode': floorCode,
-        'roomCode': roomCode,
-      },
-      shiroJID: shiroJID,
-      platform: platform,
-      client: client,
-    );
+    final reqParams = {
+      'areaId': areaId,
+      'buildingCode': buildingCode,
+      'floorCode': floorCode,
+      'roomCode': roomCode,
+    };
+    Map<String, dynamic> json;
+    try {
+      json = await _ecRequest(
+        'queryISIMSRoomSurplus',
+        reqParams,
+        shiroJID: shiroJID,
+        platform: platform,
+        client: client,
+      );
+    } on ECampusException catch (e) {
+      if (e.statusCode == 203 || e.statusCode == 404) {
+        json = await _ecRequest(
+          'queryRoomSurplus',
+          reqParams,
+          shiroJID: shiroJID,
+          platform: platform,
+          client: client,
+        );
+      } else {
+        rethrow;
+      }
+    }
     final data = json['data'] is Map
         ? Map<String, dynamic>.from(json['data'] as Map)
         : const <String, dynamic>{};
 
     final surplusVal = _parseDouble(data['surplus']);
     final amountVal = _parseDouble(data['amount']);
-    final value = surplusVal ?? amountVal ?? _findNumericKey(data);
+    final value =
+        surplusVal ?? amountVal ?? _findNumericKey(data) ?? _findNumericKey(json['rows']);
     if (value == null) {
       throw const ECampusException('易校园响应成功，但未解析出有效剩余电量/余额字段');
     }

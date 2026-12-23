@@ -2,16 +2,15 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Built-in aesthetic wallpaper presets.
-/// Defaults to `obsidianMatrix` — deep black precision dot-matrix canvas with
-/// subtle emerald subsurface glow inspired by dark luxury liquid glass UI.
+/// Every preset provides tailored Dark & Light atmospheric compositions.
 enum ZutBackdropPreset {
-  obsidianMatrix('精密点阵'),
-  midnightMesh('星云渐变'),
-  auroraBlue('极光晴蓝'),
-  mintMist('薄荷晨雾'),
-  sunsetPeach('晚霞蜜桃'),
-  creamGrid('手账方格'),
-  purePearl('纯净霜白');
+  obsidianMatrix('翡翠微光'),
+  midnightMesh('极夜星云'),
+  auroraBlue('冰川极光'),
+  mintMist('龙湖烟雨'),
+  sunsetPeach('落日熔金'),
+  creamGrid('暖杏手账'),
+  purePearl('极简纯境');
 
   const ZutBackdropPreset(this.label);
   final String label;

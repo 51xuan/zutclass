@@ -213,7 +213,10 @@ void main() {
       });
       final grades = GradeParser.parseWiseduJson(raw);
       expect(grades, hasLength(2));
-      expect(grades[1].gpa, closeTo(3.0, 0.01));
+      expect(
+        grades.firstWhere((g) => g.courseName == 'TCP/IP原理与应用').gpa,
+        closeTo(3.0, 0.01),
+      );
 
       final summary = GpaSummary.compute(grades);
       expect(summary.totalCredits, closeTo(6.0, 0.01));
@@ -222,6 +225,37 @@ void main() {
 
       final sim = summary.simulate(addedCredits: 6.0, targetGpa: 4.0);
       expect(sim, greaterThan(summary.weightedGpa));
+    });
+
+    test('normalizes credit*gpa XFJD values and deduplicates multi-term merges', () {
+      final raw = jsonEncode([
+        {
+          'KCM': '高等数学',
+          'XNXQDM': '2024-2025-1',
+          'XF': '4.0',
+          'ZCJ': '90',
+          'XFJD': '16.0', // credit * gpa (4.0 * 4.0)
+        },
+        {
+          'KCM': '高等数学',
+          'XNXQDM': '2024-2025-1',
+          'XF': '4.0',
+          'ZCJ': '90',
+          'XFJD': '16.0',
+        },
+        {
+          'KCM': '线性代数',
+          'XNXQDM': '2024-2025-2',
+          'XF': '3.0',
+          'ZCJ': '85',
+          'XFJD': '3.5',
+        },
+      ]);
+      final grades = GradeParser.parseWiseduJson(raw);
+      expect(grades, hasLength(2));
+      // Newest term sorted first
+      expect(grades.first.term, '2024-2025-2');
+      expect(grades.last.gpa, closeTo(4.0, 0.01));
     });
   });
 
@@ -359,7 +393,8 @@ void main() {
             ],
           });
         }
-        if (path.endsWith('/queryRoomSurplus')) {
+        if (path.endsWith('/queryISIMSRoomSurplus') ||
+            path.endsWith('/queryRoomSurplus')) {
           return utf8Json({
             'success': true,
             'data': {

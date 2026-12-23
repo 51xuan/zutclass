@@ -8,6 +8,7 @@ import '../../core/models/course.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/widgets/widget_bridge.dart';
 import '../../theme/app_theme.dart';
+import '../widgets/glass_card.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -121,22 +122,107 @@ class SettingsScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 12),
                   const Text(
-                    '内置美学背景',
+                    '内置美学背景（深浅模式独立适配）',
                     style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
                   ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final preset in ZutBackdropPreset.values)
-                        ChoiceChip(
-                          label: Text(preset.label),
-                          selected: controller.backdropPreset == preset,
-                          onSelected: (_) =>
-                              controller.setBackdropPreset(preset),
-                        ),
-                    ],
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    height: 98,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: ZutBackdropPreset.values.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: 10),
+                      itemBuilder: (context, idx) {
+                        final preset = ZutBackdropPreset.values[idx];
+                        final selected = controller.backdropPreset == preset;
+                        final brightness = Theme.of(context).brightness;
+                        return GestureDetector(
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            controller.setBackdropPreset(preset);
+                          },
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 220),
+                            curve: Curves.easeOutCubic,
+                            width: 72,
+                            child: Column(
+                              children: [
+                                AnimatedContainer(
+                                  duration: const Duration(milliseconds: 220),
+                                  width: 68,
+                                  height: 68,
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(18),
+                                    border: Border.all(
+                                      color: selected
+                                          ? scheme.primary
+                                          : scheme.outlineVariant,
+                                      width: selected ? 2.2 : 1.0,
+                                    ),
+                                    boxShadow: selected
+                                        ? [
+                                            BoxShadow(
+                                              color: scheme.primary.withValues(
+                                                alpha: 0.28,
+                                              ),
+                                              blurRadius: 12,
+                                            ),
+                                          ]
+                                        : null,
+                                  ),
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(16),
+                                    child: Stack(
+                                      fit: StackFit.expand,
+                                      children: [
+                                        ZutBackdropCanvas(
+                                          preset: preset,
+                                          brightness: brightness,
+                                          accentColor: scheme.primary,
+                                        ),
+                                        if (selected)
+                                          Align(
+                                            alignment: Alignment.topRight,
+                                            child: Container(
+                                              margin: const EdgeInsets.all(5),
+                                              width: 18,
+                                              height: 18,
+                                              decoration: BoxDecoration(
+                                                color: scheme.primary,
+                                                shape: BoxShape.circle,
+                                              ),
+                                              child: Icon(
+                                                Icons.check_rounded,
+                                                size: 12,
+                                                color: scheme.onPrimary,
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  preset.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: selected
+                                        ? FontWeight.w800
+                                        : FontWeight.w500,
+                                    color: selected
+                                        ? scheme.primary
+                                        : scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
                   ),
                   const SizedBox(height: 14),
                   SegmentedButton<ThemeMode>(
@@ -328,7 +414,7 @@ class SettingsScreen extends StatelessWidget {
                 ),
                 const ListTile(
                   leading: Icon(Icons.info_outline_rounded),
-                  title: Text('中工课表 · ZUTClass v2.2.0'),
+                  title: Text('中工课表 · ZUTClass v3.4.0'),
                   subtitle: Text(
                     '专为中原工学院同学打造的开源无广告校园助手\n博学弘德 · 自强不息',
                   ),

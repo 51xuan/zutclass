@@ -99,8 +99,8 @@ class GlassCard extends StatelessWidget {
 }
 
 /// Curated procedural aesthetic wallpaper canvas.
-/// `obsidianMatrix` delivers the deep pitch-black precision dot-matrix canvas
-/// with atmospheric emerald subsurface glow from the Dark Luxury Glass Archive.
+/// Every preset provides tailored, multi-layered atmospheric gradients for both
+/// Dark and Light modes with zero harsh patterns.
 class ZutBackdropCanvas extends StatelessWidget {
   const ZutBackdropCanvas({
     super.key,
@@ -116,246 +116,309 @@ class ZutBackdropCanvas extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = brightness == Brightness.dark;
-    if (preset == ZutBackdropPreset.obsidianMatrix) {
-      return CustomPaint(
-        painter: _ObsidianDotMatrixPainter(
-          accent: accentColor,
-          lightVariant: !isDark,
+    return CustomPaint(
+      painter: switch (preset) {
+        ZutBackdropPreset.obsidianMatrix => _AtmosphericBackdropPainter(
+          isDark: isDark,
+          baseColors: isDark
+              ? const [Color(0xFF040806), Color(0xFF07110D), Color(0xFF040706)]
+              : const [Color(0xFFF4FAF7), Color(0xFFEAF4EF), Color(0xFFF6FBF8)],
+          ribbonA: accentColor.withValues(alpha: isDark ? 0.22 : 0.16),
+          ribbonB: (isDark ? const Color(0xFF0FA878) : const Color(0xFF7DE8BC))
+              .withValues(alpha: isDark ? 0.16 : 0.20),
+          orbTop: accentColor.withValues(alpha: isDark ? 0.24 : 0.18),
+          orbMid: (isDark ? const Color(0xFF0D7A6E) : const Color(0xFFBEEFE4))
+              .withValues(alpha: isDark ? 0.18 : 0.45),
+          orbBottom: accentColor.withValues(alpha: isDark ? 0.13 : 0.12),
+          texture: _BackdropTexture.softDots,
+          textureColor: isDark
+              ? const Color(0xFF9EE8C2).withValues(alpha: 0.06)
+              : const Color(0xFF14422D).withValues(alpha: 0.055),
         ),
-      );
-    }
-
-    if (isDark && preset != ZutBackdropPreset.midnightMesh) {
-      return CustomPaint(
-        painter: _ObsidianDotMatrixPainter(
-          accent: accentColor,
-          lightVariant: false,
+        ZutBackdropPreset.midnightMesh => _AtmosphericBackdropPainter(
+          isDark: isDark,
+          baseColors: isDark
+              ? const [Color(0xFF050814), Color(0xFF0A0F24), Color(0xFF060914)]
+              : const [Color(0xFFF2F5FD), Color(0xFFE9EFFC), Color(0xFFF6F5FE)],
+          ribbonA: (isDark ? const Color(0xFF3E68FF) : const Color(0xFFAEC8FF))
+              .withValues(alpha: isDark ? 0.26 : 0.42),
+          ribbonB: (isDark ? const Color(0xFF8B4DFF) : const Color(0xFFD6C2FF))
+              .withValues(alpha: isDark ? 0.22 : 0.36),
+          orbTop: (isDark ? const Color(0xFF2855C9) : const Color(0xFFC2DAFF))
+              .withValues(alpha: isDark ? 0.34 : 0.62),
+          orbMid: (isDark ? const Color(0xFF6B35C7) : const Color(0xFFDFD0FF))
+              .withValues(alpha: isDark ? 0.26 : 0.56),
+          orbBottom: (isDark ? const Color(0xFF107A82) : const Color(0xFFC0F0EA))
+              .withValues(alpha: isDark ? 0.24 : 0.52),
+          texture: _BackdropTexture.none,
         ),
-      );
-    }
-
-    return switch (preset) {
-      ZutBackdropPreset.obsidianMatrix => CustomPaint(
-        painter: _ObsidianDotMatrixPainter(
-          accent: accentColor,
-          lightVariant: !isDark,
+        ZutBackdropPreset.auroraBlue => _AtmosphericBackdropPainter(
+          isDark: isDark,
+          baseColors: isDark
+              ? const [Color(0xFF030B12), Color(0xFF061621), Color(0xFF040C14)]
+              : const [Color(0xFFF2F8FF), Color(0xFFE7F3FF), Color(0xFFF2FCFA)],
+          ribbonA: (isDark ? const Color(0xFF18B8D4) : const Color(0xFF9EE5F7))
+              .withValues(alpha: isDark ? 0.25 : 0.45),
+          ribbonB: (isDark ? const Color(0xFF2978F0) : const Color(0xFFB3D5FF))
+              .withValues(alpha: isDark ? 0.22 : 0.42),
+          orbTop: (isDark ? const Color(0xFF1D8CE0) : const Color(0xFFBCE0FF))
+              .withValues(alpha: isDark ? 0.30 : 0.68),
+          orbMid: (isDark ? const Color(0xFF12A89D) : const Color(0xFFBDF2EC))
+              .withValues(alpha: isDark ? 0.24 : 0.56),
+          orbBottom: (isDark ? const Color(0xFF2F4DA8) : const Color(0xFFD5E2FF))
+              .withValues(alpha: isDark ? 0.22 : 0.50),
+          texture: _BackdropTexture.arcs,
+          textureColor: isDark
+              ? const Color(0xFF9CE8FF).withValues(alpha: 0.06)
+              : const Color(0xFF1C65A6).withValues(alpha: 0.05),
         ),
-      ),
-      ZutBackdropPreset.purePearl => const ColoredBox(color: Color(0xFFF6F8FC)),
-      ZutBackdropPreset.auroraBlue => CustomPaint(
-        painter: _MeshBackdropPainter(
-          base: const Color(0xFFF7FAFF),
-          orb1: const Color(0xFFD6E9FF),
-          orb2: const Color(0xFFE7DFFF),
-          orb3: const Color(0xFFD9F7F4),
-          grid: false,
+        ZutBackdropPreset.mintMist => _AtmosphericBackdropPainter(
+          isDark: isDark,
+          baseColors: isDark
+              ? const [Color(0xFF040D0B), Color(0xFF081A16), Color(0xFF050D0C)]
+              : const [Color(0xFFF2FAF7), Color(0xFFE8F6F1), Color(0xFFF7FBF6)],
+          ribbonA: (isDark ? const Color(0xFF2AD4A5) : const Color(0xFF9CECD2))
+              .withValues(alpha: isDark ? 0.22 : 0.46),
+          ribbonB: (isDark ? const Color(0xFF4CA8D8) : const Color(0xFFBDE6FA))
+              .withValues(alpha: isDark ? 0.16 : 0.38),
+          orbTop: (isDark ? const Color(0xFF1E9E79) : const Color(0xFFBDF2DF))
+              .withValues(alpha: isDark ? 0.28 : 0.65),
+          orbMid: (isDark ? const Color(0xFF297B8C) : const Color(0xFFC5EBFA))
+              .withValues(alpha: isDark ? 0.22 : 0.55),
+          orbBottom: (isDark ? const Color(0xFF4A8C5E) : const Color(0xFFDDF5C8))
+              .withValues(alpha: isDark ? 0.18 : 0.54),
+          texture: _BackdropTexture.none,
         ),
-      ),
-      ZutBackdropPreset.sunsetPeach => CustomPaint(
-        painter: _MeshBackdropPainter(
-          base: const Color(0xFFFFFAF6),
-          orb1: const Color(0xFFFFDEC8),
-          orb2: const Color(0xFFFFD8E8),
-          orb3: const Color(0xFFFFF0C8),
-          grid: false,
+        ZutBackdropPreset.sunsetPeach => _AtmosphericBackdropPainter(
+          isDark: isDark,
+          baseColors: isDark
+              ? const [Color(0xFF12080A), Color(0xFF1C0E10), Color(0xFF0D0709)]
+              : const [Color(0xFFFFF8F3), Color(0xFFFFF0E7), Color(0xFFFFF4F6)],
+          ribbonA: (isDark ? const Color(0xFFE8734A) : const Color(0xFFFFC9A8))
+              .withValues(alpha: isDark ? 0.26 : 0.52),
+          ribbonB: (isDark ? const Color(0xFFD94A82) : const Color(0xFFFFC4DC))
+              .withValues(alpha: isDark ? 0.20 : 0.42),
+          orbTop: (isDark ? const Color(0xFFD96B38) : const Color(0xFFFFD4B8))
+              .withValues(alpha: isDark ? 0.30 : 0.68),
+          orbMid: (isDark ? const Color(0xFFA83265) : const Color(0xFFFFCEE1))
+              .withValues(alpha: isDark ? 0.24 : 0.58),
+          orbBottom: (isDark ? const Color(0xFFC28E36) : const Color(0xFFFFEAB8))
+              .withValues(alpha: isDark ? 0.20 : 0.56),
+          texture: _BackdropTexture.none,
         ),
-      ),
-      ZutBackdropPreset.mintMist => CustomPaint(
-        painter: _MeshBackdropPainter(
-          base: const Color(0xFFF6FCF9),
-          orb1: const Color(0xFFCFF5E5),
-          orb2: const Color(0xFFD6EEFF),
-          orb3: const Color(0xFFEAF7D8),
-          grid: false,
+        ZutBackdropPreset.creamGrid => _AtmosphericBackdropPainter(
+          isDark: isDark,
+          baseColors: isDark
+              ? const [Color(0xFF0E0C0A), Color(0xFF15120E), Color(0xFF0C0A08)]
+              : const [Color(0xFFFBF7F0), Color(0xFFF6EFE3), Color(0xFFFAF6EE)],
+          ribbonA: (isDark ? const Color(0xFFD4A259) : const Color(0xFFF5DFBE))
+              .withValues(alpha: isDark ? 0.16 : 0.48),
+          ribbonB: (isDark ? const Color(0xFF9C7B5C) : const Color(0xFFEEDCF2))
+              .withValues(alpha: isDark ? 0.12 : 0.34),
+          orbTop: (isDark ? const Color(0xFFB58643) : const Color(0xFFF8E4C4))
+              .withValues(alpha: isDark ? 0.20 : 0.64),
+          orbMid: (isDark ? const Color(0xFF6E5340) : const Color(0xFFF2E2F5))
+              .withValues(alpha: isDark ? 0.15 : 0.45),
+          orbBottom: (isDark ? const Color(0xFF8C6E42) : const Color(0xFFFAE9C8))
+              .withValues(alpha: isDark ? 0.14 : 0.55),
+          texture: _BackdropTexture.fineGrid,
+          textureColor: isDark
+              ? const Color(0xFFE6CEAA).withValues(alpha: 0.045)
+              : const Color(0xFF8C7355).withValues(alpha: 0.055),
         ),
-      ),
-      ZutBackdropPreset.creamGrid => CustomPaint(
-        painter: _MeshBackdropPainter(
-          base: const Color(0xFFFCF9F2),
-          orb1: const Color(0xFFFAEBD6),
-          orb2: const Color(0xFFF4E9F6),
-          orb3: const Color(0xFFFCEFD9),
-          grid: true,
+        ZutBackdropPreset.purePearl => _AtmosphericBackdropPainter(
+          isDark: isDark,
+          baseColors: isDark
+              ? const [Color(0xFF07090B), Color(0xFF0B0E11), Color(0xFF06080A)]
+              : const [Color(0xFFF8FAFC), Color(0xFFF1F5F9), Color(0xFFF8FAFC)],
+          ribbonA: (isDark ? Colors.white : const Color(0xFFDCE6F2))
+              .withValues(alpha: isDark ? 0.04 : 0.45),
+          ribbonB: accentColor.withValues(alpha: isDark ? 0.05 : 0.04),
+          orbTop: (isDark ? Colors.white : Colors.white)
+              .withValues(alpha: isDark ? 0.045 : 0.72),
+          orbMid: (isDark ? const Color(0xFF5A6B7C) : const Color(0xFFE1EAF4))
+              .withValues(alpha: isDark ? 0.07 : 0.42),
+          orbBottom: accentColor.withValues(alpha: isDark ? 0.04 : 0.04),
+          texture: _BackdropTexture.none,
         ),
-      ),
-      ZutBackdropPreset.midnightMesh => CustomPaint(
-        painter: isDark
-            ? const _MeshBackdropPainter(
-                base: Color(0xFF070A11),
-                orb1: Color(0xFF153263),
-                orb2: Color(0xFF2B184F),
-                orb3: Color(0xFF0D383D),
-                grid: false,
-              )
-            : const _MeshBackdropPainter(
-                base: Color(0xFFF4F7FC),
-                orb1: Color(0xFFD0E3FF),
-                orb2: Color(0xFFE3D8FF),
-                orb3: Color(0xFFCCF2EC),
-                grid: false,
-              ),
-      ),
-    };
+      },
+    );
   }
 }
 
-class _ObsidianDotMatrixPainter extends CustomPainter {
-  const _ObsidianDotMatrixPainter({
-    required this.accent,
-    this.lightVariant = false,
+enum _BackdropTexture { none, softDots, fineGrid, arcs }
+
+class _AtmosphericBackdropPainter extends CustomPainter {
+  const _AtmosphericBackdropPainter({
+    required this.isDark,
+    required this.baseColors,
+    required this.ribbonA,
+    required this.ribbonB,
+    required this.orbTop,
+    required this.orbMid,
+    required this.orbBottom,
+    required this.texture,
+    this.textureColor = const Color(0x00000000),
   });
 
-  final Color accent;
-  final bool lightVariant;
+  final bool isDark;
+  final List<Color> baseColors;
+  final Color ribbonA;
+  final Color ribbonB;
+  final Color orbTop;
+  final Color orbMid;
+  final Color orbBottom;
+  final _BackdropTexture texture;
+  final Color textureColor;
 
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
-    // Deep carbon-obsidian base (dark) or porcelain-alabaster silk (light)
+
+    // 1. Silky vertical base wash
     canvas.drawRect(
       rect,
       Paint()
         ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: lightVariant
-              ? const [Color(0xFFF3F7F5), Color(0xFFEBF2EE), Color(0xFFF2F6F4)]
-              : const [Color(0xFF060908), Color(0xFF040605), Color(0xFF070C09)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: baseColors,
         ).createShader(rect),
     );
 
-    if (lightVariant) {
-      // Soft translucent emerald-mint optical mist behind the 3D glass fan
-      final heroGlow = Paint()
-        ..shader = RadialGradient(
+    // 2. Soft diagonal silk aurora ribbon
+    final ribbonPath = Path()
+      ..moveTo(-size.width * 0.15, size.height * 0.24)
+      ..quadraticBezierTo(
+        size.width * 0.45,
+        size.height * 0.08,
+        size.width * 1.15,
+        size.height * 0.30,
+      )
+      ..lineTo(size.width * 1.15, size.height * 0.56)
+      ..quadraticBezierTo(
+        size.width * 0.50,
+        size.height * 0.38,
+        -size.width * 0.15,
+        size.height * 0.50,
+      )
+      ..close();
+    canvas.drawPath(
+      ribbonPath,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
           colors: [
-            accent.withValues(alpha: 0.14),
-            accent.withValues(alpha: 0.04),
+            ribbonA,
+            ribbonB,
             Colors.transparent,
           ],
-          stops: const [0.0, 0.5, 1.0],
-        ).createShader(
-          Rect.fromCircle(
-            center: Offset(size.width * 0.58, size.height * 0.25),
-            radius: size.width * 0.72,
-          ),
-        );
-      canvas.drawRect(rect, heroGlow);
-    } else {
-      // Subtle atmospheric emerald subsurface glow behind the 3D glass fan
-      final heroGlow = Paint()
-        ..shader = RadialGradient(
-          colors: [
-            accent.withValues(alpha: 0.14),
-            accent.withValues(alpha: 0.04),
-            Colors.transparent,
-          ],
-          stops: const [0.0, 0.46, 1.0],
-        ).createShader(
-          Rect.fromCircle(
-            center: Offset(size.width * 0.56, size.height * 0.28),
-            radius: size.width * 0.72,
-          ),
-        );
-      canvas.drawRect(rect, heroGlow);
+          stops: const [0.0, 0.55, 1.0],
+        ).createShader(rect)
+        ..maskFilter = MaskFilter.blur(
+          BlurStyle.normal,
+          (size.shortestSide * 0.14).clamp(12.0, 56.0),
+        ),
+    );
 
-      // Faint deep emerald floor glow near bottom pocket
-      final bottomGlow = Paint()
-        ..shader = RadialGradient(
-          colors: [
-            accent.withValues(alpha: 0.09),
-            Colors.transparent,
-          ],
-        ).createShader(
-          Rect.fromCircle(
-            center: Offset(size.width * 0.5, size.height * 0.82),
-            radius: size.width * 0.68,
-          ),
-        );
-      canvas.drawRect(rect, bottomGlow);
-    }
-
-    // Precision micro dot-matrix pattern
-    final dotPaint = Paint()
-      ..color = lightVariant
-          ? const Color(0xFF153324).withValues(alpha: 0.11)
-          : const Color(0xFF9ACBB0).withValues(alpha: 0.11);
-    const step = 18.0;
-    for (double y = 10; y < size.height; y += step) {
-      for (double x = 10; x < size.width; x += step) {
-        canvas.drawCircle(Offset(x, y), 0.9, dotPaint);
-      }
-    }
-
-    // Edge vignette so outer edges melt cleanly into obsidian void
-    if (!lightVariant) {
-      final vignette = Paint()
-        ..shader = RadialGradient(
-          radius: 0.95,
-          colors: [
-            Colors.transparent,
-            const Color(0xFF020303).withValues(alpha: 0.52),
-          ],
-          stops: const [0.55, 1.0],
-        ).createShader(rect);
-      canvas.drawRect(rect, vignette);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _ObsidianDotMatrixPainter oldDelegate) =>
-      oldDelegate.accent != accent || oldDelegate.lightVariant != lightVariant;
-}
-
-class _MeshBackdropPainter extends CustomPainter {
-  const _MeshBackdropPainter({
-    required this.base,
-    required this.orb1,
-    required this.orb2,
-    required this.orb3,
-    required this.grid,
-  });
-
-  final Color base;
-  final Color orb1;
-  final Color orb2;
-  final Color orb3;
-  final bool grid;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = Offset.zero & size;
-    canvas.drawRect(rect, Paint()..color = base);
-
+    // 3. Asymmetric volumetric radial light pools
     void drawOrb(Offset center, double radius, Color color) {
+      if (color.a <= 0.001) return;
       final paint = Paint()
         ..shader = RadialGradient(
-          colors: [color.withValues(alpha: 0.78), color.withValues(alpha: 0.0)],
+          colors: [
+            color,
+            color.withValues(alpha: color.a * 0.32),
+            color.withValues(alpha: 0.0),
+          ],
+          stops: const [0.0, 0.52, 1.0],
         ).createShader(Rect.fromCircle(center: center, radius: radius));
       canvas.drawCircle(center, radius, paint);
     }
 
-    drawOrb(Offset(size.width * 0.12, size.height * 0.06), size.width * 0.72, orb1);
-    drawOrb(Offset(size.width * 0.92, size.height * 0.22), size.width * 0.65, orb2);
-    drawOrb(Offset(size.width * 0.28, size.height * 0.88), size.width * 0.75, orb3);
+    drawOrb(
+      Offset(size.width * 0.78, size.height * 0.12),
+      size.width * 0.85,
+      orbTop,
+    );
+    drawOrb(
+      Offset(size.width * 0.14, size.height * 0.38),
+      size.width * 0.72,
+      orbMid,
+    );
+    drawOrb(
+      Offset(size.width * 0.56, size.height * 0.88),
+      size.width * 0.82,
+      orbBottom,
+    );
 
-    if (grid) {
-      final gp = Paint()
-        ..color = const Color(0xFF8C7A64).withValues(alpha: 0.09)
-        ..strokeWidth = 0.8;
-      const step = 22.0;
-      for (double x = 0; x < size.width; x += step) {
-        canvas.drawLine(Offset(x, 0), Offset(x, size.height), gp);
-      }
-      for (double y = 0; y < size.height; y += step) {
-        canvas.drawLine(Offset(0, y), Offset(size.width, y), gp);
-      }
+    // 4. Optional whisper-subtle surface detail
+    switch (texture) {
+      case _BackdropTexture.none:
+        break;
+      case _BackdropTexture.softDots:
+        final step = (size.shortestSide / 20).clamp(12.0, 22.0);
+        final cx = size.width * 0.52;
+        final cy = size.height * 0.30;
+        final maxDist = size.longestSide * 0.62;
+        final paint = Paint();
+        for (double y = step * 0.5; y < size.height; y += step) {
+          for (double x = step * 0.5; x < size.width; x += step) {
+            final dx = x - cx;
+            final dy = y - cy;
+            final dist = (dx * dx + dy * dy);
+            final falloff = (1.0 - dist / (maxDist * maxDist)).clamp(0.18, 1.0);
+            paint.color = textureColor.withValues(
+              alpha: textureColor.a * falloff,
+            );
+            canvas.drawCircle(Offset(x, y), 0.85, paint);
+          }
+        }
+      case _BackdropTexture.fineGrid:
+        final gp = Paint()
+          ..color = textureColor
+          ..strokeWidth = 0.75;
+        final step = (size.shortestSide / 15).clamp(14.0, 26.0);
+        for (double x = 0; x < size.width; x += step) {
+          canvas.drawLine(Offset(x, 0), Offset(x, size.height), gp);
+        }
+        for (double y = 0; y < size.height; y += step) {
+          canvas.drawLine(Offset(0, y), Offset(size.width, y), gp);
+        }
+      case _BackdropTexture.arcs:
+        final ap = Paint()
+          ..color = textureColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.0;
+        final origin = Offset(size.width * 0.88, size.height * 0.08);
+        for (var i = 1; i <= 4; i++) {
+          canvas.drawCircle(origin, size.width * (0.24 * i), ap);
+        }
+    }
+
+    // 5. Gentle dark-mode edge vignette for depth
+    if (isDark) {
+      canvas.drawRect(
+        rect,
+        Paint()
+          ..shader = RadialGradient(
+            radius: 1.05,
+            colors: [
+              Colors.transparent,
+              Colors.black.withValues(alpha: 0.36),
+            ],
+            stops: const [0.58, 1.0],
+          ).createShader(rect),
+      );
     }
   }
 
   @override
-  bool shouldRepaint(covariant _MeshBackdropPainter oldDelegate) =>
-      oldDelegate.base != base ||
-      oldDelegate.orb1 != orb1 ||
-      oldDelegate.grid != grid;
+  bool shouldRepaint(covariant _AtmosphericBackdropPainter old) =>
+      old.isDark != isDark ||
+      old.ribbonA != ribbonA ||
+      old.orbTop != orbTop ||
+      old.texture != texture ||
+      old.textureColor != textureColor;
 }

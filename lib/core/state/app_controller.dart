@@ -763,7 +763,13 @@ class AppController extends ChangeNotifier {
   // --- Grades & GPA ---
 
   Future<void> replaceGrades(List<GradeRecord> next) async {
-    _grades = List<GradeRecord>.from(next);
+    _grades = GradeParser.deduplicateAndSort(next);
+    notifyListeners();
+    await _persistAll();
+  }
+
+  Future<void> mergeGrades(List<GradeRecord> incoming) async {
+    _grades = GradeParser.deduplicateAndSort([..._grades, ...incoming]);
     notifyListeners();
     await _persistAll();
   }

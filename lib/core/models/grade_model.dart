@@ -219,7 +219,11 @@ class GradeParser {
       final scoreText = _pick(row, ['XSZCJMC', 'ZCJ', 'DJCJMC', 'score']);
       final scoreNum = parseScoreNum(scoreText);
       final rawGpa = double.tryParse(_pick(row, ['XFJD', 'JD', 'gpa']));
-      final gpa = rawGpa ?? scoreToGpa(scoreText, scoreNum);
+      // Some Wisedu deployments store (credit * gpa) in XFJD instead of 0-5.0 GPA.
+      final normalizedRawGpa = (rawGpa != null && credit > 0 && rawGpa > 5.05)
+          ? (rawGpa / credit).clamp(0.0, 5.0)
+          : rawGpa;
+      final gpa = normalizedRawGpa ?? scoreToGpa(scoreText, scoreNum);
       final type = _pick(row, [
         'KCXZDM_DISPLAY',
         'KCLBDM_DISPLAY',
@@ -239,7 +243,24 @@ class GradeParser {
         ),
       );
     }
-    return result;
+    return deduplicateAndSort(result);
+  }
+
+  /// Deduplicates records by `(term, courseName, scoreText)` and sorts newest
+  /// semester first.
+  static List<GradeRecord> deduplicateAndSort(List<GradeRecord> records) {
+    final seen = <String, GradeRecord>{};
+    for (final r in records) {
+      final key = '${r.term.trim()}|${r.courseName.trim()}|${r.scoreText.trim()}';
+      seen[key] = r;
+    }
+    final list = seen.values.toList();
+    list.sort((a, b) {
+      final termCmp = b.term.compareTo(a.term);
+      if (termCmp != 0) return termCmp;
+      return a.courseName.compareTo(b.courseName);
+    });
+    return list;
   }
 
   static String _pick(Map<String, dynamic> map, List<String> keys) {

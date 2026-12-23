@@ -37,6 +37,7 @@ class _StudyScreenState extends State<StudyScreen> {
   final Set<String> _selectedFriendIds = {};
   double _simCredits = 18.0;
   double _simGpa = 3.8;
+  String? _selectedGradeTerm; // null = 全部学期
 
   @override
   void didUpdateWidget(covariant StudyScreen oldWidget) {
@@ -124,8 +125,16 @@ class _StudyScreenState extends State<StudyScreen> {
 
   Widget _buildGradesTab(BuildContext context, AppController controller) {
     final grades = controller.grades;
-    final summary = GpaSummary.compute(grades);
-    final projected = summary.simulate(
+    final allSummary = GpaSummary.compute(grades);
+    final availableTerms = allSummary.byTerm.map((e) => e.term).toList().reversed.toList();
+    final activeTerm = (_selectedGradeTerm != null && availableTerms.contains(_selectedGradeTerm))
+        ? _selectedGradeTerm
+        : null;
+    final visibleGrades = activeTerm == null
+        ? grades
+        : grades.where((g) => (g.term.isEmpty ? '其他学期' : g.term) == activeTerm).toList();
+    final summary = GpaSummary.compute(visibleGrades);
+    final projected = allSummary.simulate(
       addedCredits: _simCredits,
       targetGpa: _simGpa,
     );
@@ -146,7 +155,7 @@ class _StudyScreenState extends State<StudyScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '加权平均绩点 (GPA)',
+                        activeTerm == null ? '加权平均绩点 (GPA)' : '$activeTerm 绩点 (GPA)',
                         style: TextStyle(
                           fontSize: 12,
                           color: scheme.onSurfaceVariant,
@@ -155,7 +164,7 @@ class _StudyScreenState extends State<StudyScreen> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        grades.isEmpty
+                        visibleGrades.isEmpty
                             ? '--'
                             : summary.weightedGpa.toStringAsFixed(2),
                         style: TextStyle(
@@ -172,12 +181,12 @@ class _StudyScreenState extends State<StudyScreen> {
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
                       Text(
-                        '加权均分 ${grades.isEmpty ? "--" : summary.weightedScore.toStringAsFixed(1)}',
+                        '加权均分 ${visibleGrades.isEmpty ? "--" : summary.weightedScore.toStringAsFixed(1)}',
                         style: const TextStyle(fontWeight: FontWeight.w800),
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        '已修 ${summary.totalCredits.toStringAsFixed(1)} 学分 · ${grades.length} 门',
+                        '已修 ${summary.totalCredits.toStringAsFixed(1)} 学分 · ${visibleGrades.length} 门',
                         style: TextStyle(
                           fontSize: 12,
                           color: scheme.onSurfaceVariant,
@@ -208,7 +217,7 @@ class _StudyScreenState extends State<StudyScreen> {
             ],
           ),
         ),
-        if (summary.byTerm.isNotEmpty) ...[
+        if (allSummary.byTerm.isNotEmpty) ...[
           const SizedBox(height: 12),
           GlassCard(
             enableBlur: controller.glassEffect,
@@ -226,7 +235,7 @@ class _StudyScreenState extends State<StudyScreen> {
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
-                      for (final point in summary.byTerm)
+                      for (final point in allSummary.byTerm)
                         Expanded(
                           child: Column(
                             mainAxisAlignment: MainAxisAlignment.end,
@@ -324,8 +333,32 @@ class _StudyScreenState extends State<StudyScreen> {
             ],
           ),
         ),
+        if (availableTerms.length > 1) ...[
+          const SizedBox(height: 12),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                ChoiceChip(
+                  label: Text('全部学期 (${grades.length})'),
+                  selected: activeTerm == null,
+                  onSelected: (_) => setState(() => _selectedGradeTerm = null),
+                ),
+                const SizedBox(width: 8),
+                for (final term in availableTerms) ...[
+                  ChoiceChip(
+                    label: Text(term),
+                    selected: activeTerm == term,
+                    onSelected: (_) => setState(() => _selectedGradeTerm = term),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: 12),
-        if (grades.isEmpty)
+        if (visibleGrades.isEmpty)
           const Card(
             child: Padding(
               padding: EdgeInsets.all(22),
@@ -335,7 +368,7 @@ class _StudyScreenState extends State<StudyScreen> {
             ),
           )
         else
-          for (final g in grades) ...[
+          for (final g in visibleGrades) ...[
             Card(
               child: ListTile(
                 title: Text(
@@ -379,17 +412,36 @@ class _StudyScreenState extends State<StudyScreen> {
     BuildContext context,
     AppController controller,
   ) async {
-    final imported = await Navigator.push<List<GradeRecord>>(
+    final result = await Navigator.push<Object?>(
       context,
       MaterialPageRoute(
         builder: (_) => const ZutJwWebViewScreen(mode: ZutPortalMode.grades),
       ),
     );
+    List<GradeRecord>? imported;
+    var merge = false;
+    if (result is GradeExtractResult) {
+      imported = result.grades;
+      merge = result.merge;
+    } else if (result is List<GradeRecord>) {
+      imported = result;
+    }
     if (imported != null && imported.isNotEmpty) {
-      await controller.replaceGrades(imported);
+      if (merge) {
+        await controller.mergeGrades(imported);
+      } else {
+        await controller.replaceGrades(imported);
+      }
+      final terms = GpaSummary.compute(controller.grades).byTerm.length;
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('已成功导入 ${imported.length} 门成绩！')),
+          SnackBar(
+            content: Text(
+              merge
+                  ? '已合并导入 ${imported.length} 门成绩（当前共 ${controller.grades.length} 门 · $terms 个学期）'
+                  : '已成功导入 ${imported.length} 门成绩（覆盖 $terms 个学期）！',
+            ),
+          ),
         );
       }
     }

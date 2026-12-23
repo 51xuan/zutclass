@@ -48,10 +48,12 @@ async function callECampus(env, endpoint, params) {
     };
   }
 
-  const form = new URLSearchParams({
-    ...params,
-    platform: (env.EC_PLATFORM || 'DING_TALK_H5').trim(),
-  });
+  const payload = { ...params };
+  const platform = (env.EC_PLATFORM || '').trim();
+  if (platform) {
+    payload.platform = platform;
+  }
+  const form = new URLSearchParams(payload);
 
   let resp;
   try {
@@ -93,11 +95,11 @@ async function callECampus(env, endpoint, params) {
 
   const code = Number(parsed?.statusCode || 0);
   const msg = String(parsed?.message || '').trim();
-  if (code === 233 || msg.includes('登录') || msg.includes('失效') || msg.includes('过期')) {
+  if (code === 233 || code === 204 || msg.includes('登录') || msg.includes('失效') || msg.includes('过期')) {
     return {
       ok: false,
-      statusCode: 233,
-      message: '中转服务的易校园登录态（shiroJID）已过期，请联系维护者更新',
+      statusCode: code || 233,
+      message: `中转服务的易校园登录态（shiroJID）已过期或平台参数不匹配（${msg || code}），请联系维护者更新`,
     };
   }
   return {
@@ -158,8 +160,13 @@ export default {
 
       let res;
       if (path === '/api/areas') {
-        const type = url.searchParams.get('type') || '1';
-        res = await callECampus(env, 'queryArea', { type });
+        const reqType = url.searchParams.get('type');
+        // 中原工学院在易校园使用 type=3（常工/水电综合应用）或不传 type 返回龙湖/中原全部校区
+        const areaParams = reqType && reqType !== '1' ? { type: reqType } : { type: '3' };
+        res = await callECampus(env, 'queryArea', areaParams);
+        if (res.ok && (!res.raw.rows || res.raw.rows.length === 0)) {
+          res = await callECampus(env, 'queryArea', {});
+        }
         if (res.ok) {
           const rows = (res.raw.rows || []).map((r) => ({
             code: String(r.id || r.areaId || ''),
@@ -229,6 +236,7 @@ export default {
     }
 
     // 4. Real-time room electricity balance (never cached)
+    // 中原工学院采用 ISIMS 水电接口（queryISIMSRoomSurplus），若返回 203 则回退 queryRoomSurplus
     if (path === '/api/surplus' && request.method === 'GET') {
       const areaId = url.searchParams.get('areaId') || '';
       const buildingCode = url.searchParams.get('buildingCode') || '';
@@ -237,19 +245,26 @@ export default {
       if (!areaId || !buildingCode || !floorCode || !roomCode) {
         return jsonResponse({ ok: false, message: '缺少房间查询参数（areaId/buildingCode/floorCode/roomCode）' }, 400);
       }
-      const res = await callECampus(env, 'queryRoomSurplus', {
-        areaId,
-        buildingCode,
-        floorCode,
-        roomCode,
-      });
+      const reqParams = { areaId, buildingCode, floorCode, roomCode };
+      let res = await callECampus(env, 'queryISIMSRoomSurplus', reqParams);
+      if (!res.ok && res.statusCode === 203) {
+        res = await callECampus(env, 'queryRoomSurplus', reqParams);
+      }
       if (!res.ok) return jsonResponse(res, 200);
-      const d = res.raw.data || {};
+
+      const raw = res.raw || {};
+      const d = raw.data && typeof raw.data === 'object' ? raw.data : {};
+      const rows = Array.isArray(raw.rows) ? raw.rows : (Array.isArray(d.surplusList) ? d.surplusList : (Array.isArray(d.rows) ? d.rows : []));
+      const firstRow = rows.length > 0 && typeof rows[0] === 'object' ? rows[0] : {};
+      const surplus = d.surplus ?? firstRow.surplus ?? d.leftDegree ?? firstRow.leftDegree ?? d.quantity ?? firstRow.quantity ?? null;
+      const amount = d.amount ?? firstRow.amount ?? d.balance ?? firstRow.balance ?? d.oddfare ?? firstRow.oddfare ?? null;
       return jsonResponse({
         ok: true,
-        surplus: d.surplus ?? null,
-        amount: d.amount ?? null,
-        roomName: d.displayRoomName || d.roomName || '',
+        surplus,
+        amount,
+        roomName: d.displayRoomName || d.roomName || firstRow.displayRoomName || firstRow.roomName || '',
+        rawData: d,
+        rawRows: rows,
       });
     }
 
