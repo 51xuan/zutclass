@@ -79,9 +79,15 @@ private fun readSnapshot(context: Context): ZutWidgetSnapshot {
     }
 }
 
-private fun openAppIntent(context: Context, requestCode: Int): PendingIntent {
+private fun openAppIntent(
+    context: Context,
+    requestCode: Int,
+    route: String,
+): PendingIntent {
     val intent = Intent(context, MainActivity::class.java).apply {
-        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        action = "cn.edu.zut.zutclass.OPEN_$route"
+        putExtra("zut_route", route)
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
     }
     return PendingIntent.getActivity(
         context,
@@ -108,7 +114,7 @@ class TodayScheduleWidgetProvider : AppWidgetProvider() {
             views.setTextViewText(R.id.tv_week, "${snap.weekLabel} · ${snap.campus}")
             views.setTextViewText(R.id.tv_headline, snap.headline)
             views.setTextViewText(R.id.tv_list, lines)
-            views.setOnClickPendingIntent(R.id.widget_root, openAppIntent(context, 101))
+            views.setOnClickPendingIntent(R.id.widget_root, openAppIntent(context, 101, "week"))
             appWidgetManager.updateAppWidget(id, views)
         }
     }
@@ -126,7 +132,7 @@ class NextClassWidgetProvider : AppWidgetProvider() {
             views.setTextViewText(R.id.tv_week, snap.weekLabel)
             views.setTextViewText(R.id.tv_headline, snap.headline)
             views.setTextViewText(R.id.tv_detail, snap.detail)
-            views.setOnClickPendingIntent(R.id.widget_root, openAppIntent(context, 102))
+            views.setOnClickPendingIntent(R.id.widget_root, openAppIntent(context, 102, "week"))
             appWidgetManager.updateAppWidget(id, views)
         }
     }
@@ -143,7 +149,7 @@ class ElectricityWidgetProvider : AppWidgetProvider() {
             val views = RemoteViews(context.packageName, R.layout.widget_electricity)
             views.setTextViewText(R.id.tv_kwh, snap.kwh)
             views.setTextViewText(R.id.tv_elec_sub, snap.elecSub)
-            views.setOnClickPendingIntent(R.id.widget_root, openAppIntent(context, 103))
+            views.setOnClickPendingIntent(R.id.widget_root, openAppIntent(context, 103, "electricity"))
             appWidgetManager.updateAppWidget(id, views)
         }
     }
@@ -163,7 +169,7 @@ class CombinedWidgetProvider : AppWidgetProvider() {
             views.setTextViewText(R.id.tv_detail, snap.detail)
             views.setTextViewText(R.id.tv_kwh, snap.kwh)
             views.setTextViewText(R.id.tv_elec_sub, snap.elecSub)
-            views.setOnClickPendingIntent(R.id.widget_root, openAppIntent(context, 104))
+            views.setOnClickPendingIntent(R.id.widget_root, openAppIntent(context, 104, "week"))
             appWidgetManager.updateAppWidget(id, views)
         }
     }
@@ -181,7 +187,7 @@ class CampusCatWidgetProvider : AppWidgetProvider() {
             views.setTextViewText(R.id.tv_countdown, snap.countdown)
             views.setTextViewText(R.id.tv_cat_msg, snap.catMessage)
             views.setTextViewText(R.id.tv_cat_pets, "龙湖小橘猫 · 摸摸 ${snap.catPets} 次")
-            views.setOnClickPendingIntent(R.id.widget_root, openAppIntent(context, 105))
+            views.setOnClickPendingIntent(R.id.widget_root, openAppIntent(context, 105, "today"))
             appWidgetManager.updateAppWidget(id, views)
         }
     }

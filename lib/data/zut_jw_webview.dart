@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -358,6 +359,7 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
     super.initState();
     final initialUrl = _urlFor(_channel);
     _currentUrl = initialUrl;
+    if (kIsWeb) return;
 
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
@@ -1040,7 +1042,9 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(titleText),
-        actions: [
+        actions: kIsWeb
+            ? null
+            : [
           IconButton(
             tooltip: '网页后退',
             icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 18),
@@ -1056,14 +1060,59 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
             onPressed: () => _controller.reload(),
           ),
         ],
-        bottom: _progress < 1
+        bottom: !kIsWeb && _progress < 1
             ? PreferredSize(
                 preferredSize: const Size.fromHeight(3),
                 child: LinearProgressIndicator(value: _progress),
               )
             : null,
       ),
-      body: Column(
+      body: kIsWeb
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(22),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.phone_android_rounded,
+                          size: 42,
+                          color: scheme.primary,
+                        ),
+                        const SizedBox(height: 12),
+                        const Text(
+                          '当前为电脑浏览器 UI 预览模式',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          '内置中工教务 / 易校园 WebView 登录与 Cookie 自动提取依赖 Android 原生组件，在 Chrome 网页预览里无法直接内嵌跨站登录。\n\n请在安卓真机或 MuMu 模拟器中测试该功能。',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 13,
+                            height: 1.5,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        FilledButton.icon(
+                          onPressed: () => Navigator.pop(context),
+                          icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                          label: const Text('返回继续预览其他页面'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            )
+          : Column(
         children: [
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
@@ -1114,7 +1163,9 @@ class _ZutJwWebViewScreenState extends State<ZutJwWebViewScreen> {
           Expanded(child: WebViewWidget(controller: _controller)),
         ],
       ),
-      bottomNavigationBar: SafeArea(
+      bottomNavigationBar: kIsWeb
+          ? null
+          : SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
           child: FilledButton.icon(

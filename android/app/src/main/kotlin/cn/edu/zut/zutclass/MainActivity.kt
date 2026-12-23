@@ -3,7 +3,9 @@ package cn.edu.zut.zutclass
 import android.content.ContentValues
 import android.content.Intent
 import android.media.MediaScannerConnection
+import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import android.webkit.CookieManager
@@ -14,8 +16,42 @@ import java.io.File
 import java.io.FileOutputStream
 
 class MainActivity : FlutterActivity() {
+    private var pendingRoute: String? = null
+    private var navChannel: MethodChannel? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        pendingRoute = intent?.getStringExtra("zut_route")
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val route = intent.getStringExtra("zut_route")
+        if (!route.isNullOrBlank()) {
+            pendingRoute = route
+            navChannel?.invokeMethod("onRoute", route)
+        }
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
+        navChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "cn.edu.zut.zutclass/navigation",
+        ).also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                if (call.method == "getInitialRoute") {
+                    val r = pendingRoute
+                    pendingRoute = null
+                    result.success(r)
+                } else {
+                    result.notImplemented()
+                }
+            }
+        }
+
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "cn.edu.zut.zutclass/gallery",
@@ -42,18 +78,47 @@ class MainActivity : FlutterActivity() {
             flutterEngine.dartExecutor.binaryMessenger,
             "cn.edu.zut.zutclass/apps",
         ).setMethodCallHandler { call, result ->
-            if (call.method == "launchApp") {
-                val pkg = call.argument<String>("packageName") ?: ""
-                val intent = packageManager.getLaunchIntentForPackage(pkg)
-                if (intent != null) {
-                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    startActivity(intent)
-                    result.success(true)
-                } else {
-                    result.success(false)
+            when (call.method) {
+                "launchApp" -> {
+                    val pkg = call.argument<String>("packageName") ?: ""
+                    result.success(launchByPackage(pkg))
                 }
-            } else {
-                result.notImplemented()
+                "openDeepLink" -> {
+                    val uris = call.argument<List<String>>("uris") ?: emptyList()
+                    val fallbackPkg = call.argument<String>("fallbackPackage") ?: ""
+                    var opened = false
+                    for (rawUri in uris) {
+                        if (rawUri.isBlank()) continue
+                        try {
+                            val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(rawUri)).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                if (fallbackPkg.isNotBlank() &&
+                                    !rawUri.startsWith("alipays://")
+                                ) {
+                                    setPackage(fallbackPkg)
+                                }
+                            }
+                            startActivity(viewIntent)
+                            opened = true
+                            break
+                        } catch (_: Throwable) {
+                            // Retry without explicit package constraint in case handler uses an alias
+                            try {
+                                val genericIntent = Intent(Intent.ACTION_VIEW, Uri.parse(rawUri)).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                startActivity(genericIntent)
+                                opened = true
+                                break
+                            } catch (_: Throwable) {}
+                        }
+                    }
+                    if (!opened && fallbackPkg.isNotBlank()) {
+                        opened = launchByPackage(fallbackPkg)
+                    }
+                    result.success(opened)
+                }
+                else -> result.notImplemented()
             }
         }
 
@@ -73,6 +138,14 @@ class MainActivity : FlutterActivity() {
                 result.notImplemented()
             }
         }
+    }
+
+    private fun launchByPackage(pkg: String): Boolean {
+        if (pkg.isBlank()) return false
+        val intent = packageManager.getLaunchIntentForPackage(pkg) ?: return false
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        startActivity(intent)
+        return true
     }
 
     private fun savePngToGallery(bytes: ByteArray, filename: String): String {

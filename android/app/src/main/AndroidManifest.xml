@@ -90,9 +90,32 @@
     </application>
 
     <queries>
+        <package android:name="cn.com.yunma.school.app"/>
+        <package android:name="com.newcapec.mobile.ncp"/>
         <package android:name="com.cainiao.wireless"/>
         <package android:name="com.xunmeng.pinduoduo"/>
         <package android:name="com.taobao.taobao"/>
+        <package android:name="com.eg.android.AlipayGphone"/>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="cainiao"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="tbopen"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="taobao"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="pinduoduo"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="alipays"/>
+        </intent>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>

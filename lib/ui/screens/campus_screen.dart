@@ -136,10 +136,10 @@ class _CampusScreenState extends State<CampusScreen> {
                           ),
                           Text(
                             elec.hasEcAuth
-                                ? '易校园已绑定 · ${elec.meterType.label}'
+                                ? '易校园接口已绑定 · ${elec.meterType.label}'
                                 : (elec.hasCustomEndpoint
                                       ? '已配置自定义电费接口'
-                                      : '支持网页免抓包登录同步或手动记录'),
+                                      : '支持打开易校园速查、手动记一笔，或填入 shiroJID 自动刷新'),
                             style: TextStyle(
                               fontSize: 11,
                               color: scheme.onSurfaceVariant,
@@ -224,62 +224,58 @@ class _CampusScreenState extends State<CampusScreen> {
                   children: [
                     Expanded(
                       child: FilledButton.icon(
-                        onPressed: controller.syncingElectricity
-                            ? null
-                            : () async {
-                                if (!elec.hasEcAuth &&
-                                    !elec.hasCustomEndpoint) {
-                                  await _openElectricityWebLogin(
-                                    context,
-                                    controller,
-                                  );
-                                  return;
-                                }
-                                try {
-                                  final msg =
-                                      await controller.syncElectricityNow();
-                                  if (context.mounted) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(content: Text(msg)),
-                                    );
-                                  }
-                                } catch (e) {
-                                  if (context.mounted) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(content: Text('$e')),
-                                    );
-                                  }
-                                }
-                              },
-                        icon: controller.syncingElectricity
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : Icon(
-                                elec.hasEcAuth || elec.hasCustomEndpoint
-                                    ? Icons.sync_rounded
-                                    : Icons.login_rounded,
-                                size: 18,
-                              ),
-                        label: Text(
-                          elec.hasEcAuth || elec.hasCustomEndpoint
-                              ? '一键刷新电量'
-                              : '登录提取电费',
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: OutlinedButton.icon(
                         onPressed: () =>
                             _openRecordKwhDialog(context, controller),
                         icon: const Icon(Icons.edit_note_rounded, size: 18),
                         label: const Text('记一笔电量'),
                       ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: elec.hasEcAuth || elec.hasCustomEndpoint
+                          ? OutlinedButton.icon(
+                              onPressed: controller.syncingElectricity
+                                  ? null
+                                  : () async {
+                                      try {
+                                        final msg = await controller
+                                            .syncElectricityNow();
+                                        if (context.mounted) {
+                                          ScaffoldMessenger.of(
+                                            context,
+                                          ).showSnackBar(
+                                            SnackBar(content: Text(msg)),
+                                          );
+                                        }
+                                      } catch (e) {
+                                        if (context.mounted) {
+                                          ScaffoldMessenger.of(
+                                            context,
+                                          ).showSnackBar(
+                                            SnackBar(content: Text('$e')),
+                                          );
+                                        }
+                                      }
+                                    },
+                              icon: controller.syncingElectricity
+                                  ? const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(Icons.sync_rounded, size: 18),
+                              label: const Text('一键刷新电量'),
+                            )
+                          : OutlinedButton.icon(
+                              onPressed: () => _openYxyApp(context),
+                              icon: const Icon(
+                                Icons.open_in_new_rounded,
+                                size: 18,
+                              ),
+                              label: const Text('打开易校园 App'),
+                            ),
                     ),
                   ],
                 ),
@@ -288,29 +284,23 @@ class _CampusScreenState extends State<CampusScreen> {
                   spacing: 8,
                   runSpacing: 6,
                   children: [
+                    if (elec.hasEcAuth || elec.hasCustomEndpoint)
+                      ActionChip(
+                        avatar: const Icon(Icons.open_in_new_rounded, size: 15),
+                        label: const Text('打开易校园 App'),
+                        onPressed: () => _openYxyApp(context),
+                      ),
                     ActionChip(
-                      avatar: const Icon(Icons.public_rounded, size: 15),
-                      label: const Text('免抓包网页登录'),
+                      avatar: const Icon(Icons.content_paste_go_rounded, size: 15),
+                      label: const Text('剪贴板速记余额'),
                       onPressed: () =>
-                          _openElectricityWebLogin(context, controller),
+                          _quickRecordFromClipboard(context, controller),
                     ),
                     ActionChip(
-                      avatar: const Icon(Icons.open_in_new_rounded, size: 15),
-                      label: const Text('打开易校园 App'),
-                      onPressed: () async {
-                        final ok = await _appsChannel
-                            .invokeMethod<bool>('launchApp', {
-                              'packageName': 'com.newcapec.mobile.ncp',
-                            })
-                            .catchError((_) => false);
-                        if (ok != true && context.mounted) {
-                          await _launchThirdPartyApp(
-                            context,
-                            packageName: 'com.xiaofubao.app',
-                            label: '易校园 / 完美校园',
-                          );
-                        }
-                      },
+                      avatar: const Icon(Icons.tune_rounded, size: 15),
+                      label: const Text('自动查电配置'),
+                      onPressed: () =>
+                          _openElectricityConfigDialog(context, controller),
                     ),
                   ],
                 ),
@@ -451,6 +441,33 @@ class _CampusScreenState extends State<CampusScreen> {
     }
   }
 
+  Future<void> _launchDeepLink(
+    BuildContext context, {
+    required List<String> uris,
+    required String fallbackPackage,
+    required String label,
+  }) async {
+    try {
+      final ok =
+          await _appsChannel.invokeMethod<bool>('openDeepLink', {
+            'uris': uris,
+            'fallbackPackage': fallbackPackage,
+          }) ??
+          false;
+      if (!ok && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('未检测到已安装的「$label」，请先安装对应 App')),
+        );
+      }
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('暂无法唤起「$label」')));
+      }
+    }
+  }
+
   Widget _buildPickupTab(BuildContext context, AppController controller) {
     final pending = controller.pickups.where((p) => !p.pickedUp).toList();
     final done = controller.pickups.where((p) => p.pickedUp).toList();
@@ -474,37 +491,64 @@ class _CampusScreenState extends State<CampusScreen> {
                 children: [
                   Expanded(
                     child: FilledButton.tonal(
-                      onPressed: () => _launchThirdPartyApp(
+                      onPressed: () => _launchDeepLink(
                         context,
-                        packageName: 'com.cainiao.wireless',
+                        uris: const [
+                          'cainiao://desktop/station_code',
+                        ],
+                        fallbackPackage: 'com.cainiao.wireless',
                         label: '菜鸟',
                       ),
-                      child: const Text('菜鸟'),
+                      child: const Text('菜鸟码'),
                     ),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: FilledButton.tonal(
-                      onPressed: () => _launchThirdPartyApp(
+                      onPressed: () => _launchDeepLink(
                         context,
-                        packageName: 'com.xunmeng.pinduoduo',
+                        uris: const [
+                          'pinduoduo://com.xunmeng.pinduoduo/mdkd/package',
+                          'pinduoduo://com.xunmeng.pinduoduo/scan.html',
+                        ],
+                        fallbackPackage: 'com.xunmeng.pinduoduo',
                         label: '拼多多',
                       ),
-                      child: const Text('拼多多'),
+                      child: const Text('拼多多码'),
                     ),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: FilledButton.tonal(
-                      onPressed: () => _launchThirdPartyApp(
+                      onPressed: () => _launchDeepLink(
                         context,
-                        packageName: 'com.taobao.taobao',
+                        uris: const [
+                          'tbopen://m.taobao.com/tbopen/index.html?h5Url=https%3A%2F%2Fmarket.m.taobao.com%2Fapp%2Fcn-yz%2Fmulti-activity%2FauthCode.html',
+                          'taobao://market.m.taobao.com/app/cn-yz/multi-activity/authCode.html',
+                        ],
+                        fallbackPackage: 'com.taobao.taobao',
                         label: '淘宝',
                       ),
-                      child: const Text('淘宝'),
+                      child: const Text('淘宝码'),
                     ),
                   ),
                 ],
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () => _launchDeepLink(
+                    context,
+                    uris: const [
+                      'alipays://platformapi/startapp?appId=20000067&url=https%3A%2F%2Fmarket.m.taobao.com%2Fapp%2Fcn-yz%2Fmulti-activity%2FauthCode.html%3FbizEntry%3DALIPAY%5FGUOGUO',
+                    ],
+                    fallbackPackage: 'com.eg.android.AlipayGphone',
+                    label: '支付宝',
+                  ),
+                  icon: const Icon(Icons.qr_code_2_rounded, size: 17),
+                  label: const Text('支付宝 · 菜鸟驿站身份码（最稳定）'),
+                ),
               ),
               const SizedBox(height: 10),
               SizedBox(
@@ -1173,6 +1217,57 @@ class _CampusScreenState extends State<CampusScreen> {
     );
   }
 
+  Future<void> _openYxyApp(BuildContext context) async {
+    // 1. 易校园（正元智慧 / 浙江云马智慧）真实包名 cn.com.yunma.school.app
+    final yxyOk = await _appsChannel
+        .invokeMethod<bool>('launchApp', {
+          'packageName': 'cn.com.yunma.school.app',
+        })
+        .catchError((_) => false);
+    if (yxyOk == true) return;
+    // 2. 备选：完美校园（新开普）真实包名 com.newcapec.mobile.ncp
+    if (context.mounted) {
+      await _launchThirdPartyApp(
+        context,
+        packageName: 'com.newcapec.mobile.ncp',
+        label: '易校园 / 完美校园',
+      );
+    }
+  }
+
+  Future<void> _quickRecordFromClipboard(
+    BuildContext context,
+    AppController controller,
+  ) async {
+    final clip = await Clipboard.getData(Clipboard.kTextPlain);
+    final raw = (clip?.text ?? '').trim();
+    if (raw.isEmpty) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('剪贴板为空，可先在易校园复制电量文本或直接点「记一笔电量」')),
+        );
+      }
+      return;
+    }
+    final kwh =
+        ZutElectricityService.extractKwhFromResponse(raw) ??
+        double.tryParse(RegExp(r'\d+(?:\.\d+)?').firstMatch(raw)?.group(0) ?? '');
+    if (kwh == null || kwh < 0) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('未能从剪贴板识别出电量数字，请点「记一笔电量」手动输入')),
+        );
+      }
+      return;
+    }
+    await controller.addElectricityReading(kwh, source: '剪贴板速记');
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('已速记当前剩余电量：${kwh.toStringAsFixed(1)} 度')),
+      );
+    }
+  }
+
   Future<void> _openElectricityWebLogin(
     BuildContext context,
     AppController controller,
@@ -1267,8 +1362,8 @@ class _CampusScreenState extends State<CampusScreen> {
     var statusMsg = cur.hasEcAuth
         ? (cur.hasEcRoomCodes
               ? '已配置易校园房间：${cur.roomLabel}'
-              : '已获取 shiroJID，请点击下方「读取已绑定宿舍」或「加载校区列表」')
-        : '推荐先点上方「免抓包网页登录」自动获取登录态，留空也可随时手动记录';
+              : '已填入 shiroJID，请点击下方「读绑定宿舍」或「在线选房」')
+        : '提示：易校园电费独立于中工教务门户，日常可点「打开易校园 App + 记一笔」；如需全自动刷新，可在下方填入易校园 shiroJID 后在线选房';
 
     await showModalBottomSheet<void>(
       context: context,
@@ -1382,21 +1477,40 @@ class _CampusScreenState extends State<CampusScreen> {
                             style: const TextStyle(fontSize: 12),
                           ),
                           const SizedBox(height: 10),
-                          SizedBox(
-                            width: double.infinity,
-                            child: FilledButton.icon(
-                              onPressed: busyMsg.isNotEmpty
-                                  ? null
-                                  : () async {
-                                      Navigator.pop(ctx);
-                                      await _openElectricityWebLogin(
-                                        context,
-                                        controller,
-                                      );
-                                    },
-                              icon: const Icon(Icons.public_rounded, size: 18),
-                              label: const Text('免抓包：从融合门户 / 易校园网页登录提取'),
-                            ),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: FilledButton.icon(
+                                  onPressed: busyMsg.isNotEmpty
+                                      ? null
+                                      : () => _openYxyApp(context),
+                                  icon: const Icon(
+                                    Icons.open_in_new_rounded,
+                                    size: 16,
+                                  ),
+                                  label: const Text('打开易校园'),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  onPressed: busyMsg.isNotEmpty
+                                      ? null
+                                      : () async {
+                                          Navigator.pop(ctx);
+                                          await _openElectricityWebLogin(
+                                            context,
+                                            controller,
+                                          );
+                                        },
+                                  icon: const Icon(
+                                    Icons.public_rounded,
+                                    size: 16,
+                                  ),
+                                  label: const Text('网页提取(可选)'),
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),

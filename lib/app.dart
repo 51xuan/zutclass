@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -42,9 +43,45 @@ class MainShell extends StatefulWidget {
 }
 
 class _MainShellState extends State<MainShell> {
+  static const _navChannel = MethodChannel('cn.edu.zut.zutclass/navigation');
+
   int _index = 0;
   int _studySubTab = 0;
   int _campusSubTab = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!kIsWeb) {
+      _navChannel.setMethodCallHandler((call) async {
+        if (call.method == 'onRoute' && call.arguments is String) {
+          _applyExternalRoute(call.arguments as String);
+        }
+      });
+      _navChannel
+          .invokeMethod<String>('getInitialRoute')
+          .then((route) {
+            if (route != null && route.isNotEmpty) {
+              _applyExternalRoute(route);
+            }
+          })
+          .catchError((_) {});
+    }
+  }
+
+  void _applyExternalRoute(String route) {
+    if (!mounted) return;
+    switch (route) {
+      case 'week':
+        setState(() => _index = 1);
+      case 'electricity':
+        _openCampusTab(0);
+      case 'pickup':
+        _openCampusTab(1);
+      case 'today':
+        setState(() => _index = 0);
+    }
+  }
 
   static const _tabs = [
     (label: '档案', icon: Icons.layers_outlined, active: Icons.layers_rounded),
@@ -92,7 +129,8 @@ class _MainShellState extends State<MainShell> {
     final width = MediaQuery.sizeOf(context).width;
     final wide = width >= 840;
     final wallpaper = controller.wallpaperPath;
-    final hasWallpaper = wallpaper != null && File(wallpaper).existsSync();
+    final hasWallpaper =
+        !kIsWeb && wallpaper != null && File(wallpaper).existsSync();
 
     final pages = [
       TodayScreen(
