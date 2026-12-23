@@ -48,7 +48,7 @@ class ClassReminderPlanner {
   }) {
     if (courses.isEmpty || bells.isEmpty) return const [];
     final current = now ?? DateTime.now();
-    final safeLead = leadMinutes.clamp(5, 60);
+    final safeLead = leadMinutes.clamp(1, 180);
     final results = <PlannedClassReminder>[];
 
     for (var dayOffset = 0; dayOffset < horizonDays; dayOffset++) {

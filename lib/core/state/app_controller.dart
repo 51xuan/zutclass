@@ -542,7 +542,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> setReminderLeadMinutes(int minutes) async {
-    _reminderLeadMinutes = minutes.clamp(5, 60);
+    _reminderLeadMinutes = minutes.clamp(1, 180);
     await _persistAll();
     await _syncReminders();
     notifyListeners();

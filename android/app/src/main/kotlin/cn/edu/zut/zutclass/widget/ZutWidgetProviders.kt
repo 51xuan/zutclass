@@ -152,14 +152,15 @@ class ElectricityWidgetProvider : AppWidgetProvider() {
         appWidgetIds: IntArray,
     ) {
         val snap = readSnapshot(context)
-        val kwhColor = ContextCompat.getColor(
-            context,
-            if (snap.elecLow) R.color.widget_warn else R.color.widget_ink,
-        )
         for (id in appWidgetIds) {
             val views = RemoteViews(context.packageName, R.layout.widget_electricity)
             views.setTextViewText(R.id.tv_kwh, snap.kwh)
-            views.setTextColor(R.id.tv_kwh, kwhColor)
+            if (snap.elecLow) {
+                views.setTextColor(
+                    R.id.tv_kwh,
+                    ContextCompat.getColor(context, R.color.widget_warn),
+                )
+            }
             views.setTextViewText(R.id.tv_elec_sub, snap.elecSub)
             views.setOnClickPendingIntent(R.id.widget_root, openAppIntent(context, 103, "electricity"))
             appWidgetManager.updateAppWidget(id, views)
@@ -174,17 +175,18 @@ class CombinedWidgetProvider : AppWidgetProvider() {
         appWidgetIds: IntArray,
     ) {
         val snap = readSnapshot(context)
-        val kwhColor = ContextCompat.getColor(
-            context,
-            if (snap.elecLow) R.color.widget_warn else R.color.widget_ink,
-        )
         for (id in appWidgetIds) {
             val views = RemoteViews(context.packageName, R.layout.widget_combined)
             views.setTextViewText(R.id.tv_week, snap.weekLabel)
             views.setTextViewText(R.id.tv_headline, snap.headline)
             views.setTextViewText(R.id.tv_detail, snap.detail)
             views.setTextViewText(R.id.tv_kwh, snap.kwh)
-            views.setTextColor(R.id.tv_kwh, kwhColor)
+            if (snap.elecLow) {
+                views.setTextColor(
+                    R.id.tv_kwh,
+                    ContextCompat.getColor(context, R.color.widget_warn),
+                )
+            }
             views.setTextViewText(R.id.tv_elec_sub, snap.elecSub)
             views.setOnClickPendingIntent(R.id.widget_root, openAppIntent(context, 104, "week"))
             views.setOnClickPendingIntent(R.id.widget_left_schedule, openAppIntent(context, 106, "week"))

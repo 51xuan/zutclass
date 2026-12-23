@@ -367,7 +367,7 @@ class SettingsScreen extends StatelessWidget {
                   Row(
                     children: [
                       Text(
-                        '提前提醒时间',
+                        '提前提醒时间（当前：提前 ${controller.reminderLeadMinutes} 分钟）',
                         style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w600,
@@ -405,13 +405,29 @@ class SettingsScreen extends StatelessWidget {
                     children: [
                       for (final min in const [10, 15, 20, 30])
                         ChoiceChip(
-                          label: Text('提前 $min 分钟'),
+                          label: Text('$min 分钟'),
                           selected: controller.reminderLeadMinutes == min,
                           onSelected: (_) {
                             HapticFeedback.selectionClick();
                             controller.setReminderLeadMinutes(min);
                           },
                         ),
+                      ActionChip(
+                        avatar: const Icon(Icons.edit_outlined, size: 15),
+                        backgroundColor:
+                            const [10, 15, 20, 30]
+                                .contains(controller.reminderLeadMinutes)
+                            ? null
+                            : scheme.primary.withValues(alpha: 0.18),
+                        label: Text(
+                          const [10, 15, 20, 30]
+                                  .contains(controller.reminderLeadMinutes)
+                              ? '自定义分钟...'
+                              : '自定义：${controller.reminderLeadMinutes} 分钟',
+                        ),
+                        onPressed: () =>
+                            _openCustomReminderMinutesDialog(context, controller),
+                      ),
                     ],
                   ),
                 ],
@@ -419,7 +435,7 @@ class SettingsScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 16),
-          _SectionTitle('安卓液态玻璃桌面小组件（5 款）'),
+          _SectionTitle('安卓液态玻璃桌面小组件（5 款 · 自动跟随系统深浅色）'),
           Card(
             child: Column(
               children: [
@@ -515,7 +531,7 @@ class SettingsScreen extends StatelessWidget {
                 ),
                 const ListTile(
                   leading: Icon(Icons.info_outline_rounded),
-                  title: Text('中工课表 · ZUTClass v3.5.0'),
+                  title: Text('中工课表 · ZUTClass v3.5.1'),
                   subtitle: Text(
                     '专为中原工学院同学打造的开源无广告校园助手\n博学弘德 · 自强不息',
                   ),
@@ -524,6 +540,75 @@ class SettingsScreen extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Future<void> _openCustomReminderMinutesDialog(
+    BuildContext context,
+    AppController controller,
+  ) async {
+    final ctrl = TextEditingController(
+      text: '${controller.reminderLeadMinutes}',
+    );
+    String? errorText;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('自定义课前提醒时间'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: ctrl,
+                autofocus: true,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: InputDecoration(
+                  labelText: '提前分钟数（1 ~ 180）',
+                  suffixText: '分钟',
+                  errorText: errorText,
+                ),
+                onChanged: (_) {
+                  if (errorText != null) setLocal(() => errorText = null);
+                },
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '例如：早八想提前 45 分钟洗漱出门，或课间只提前 5 分钟提醒，均可自由填写。',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                final parsed = int.tryParse(ctrl.text.trim());
+                if (parsed == null || parsed < 1 || parsed > 180) {
+                  setLocal(() => errorText = '请输入 1 到 180 之间的整数');
+                  return;
+                }
+                await controller.setReminderLeadMinutes(parsed);
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('已设为课前 $parsed 分钟提醒')),
+                  );
+                }
+              },
+              child: const Text('保存'),
+            ),
+          ],
+        ),
       ),
     );
   }

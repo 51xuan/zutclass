@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="ic_launcher_background">#081813</color>
-    <color name="widget_surface">#E4091410</color>
-    <color name="widget_accent">#FF22E57A</color>
-    <color name="widget_ink">#FFF3FAF6</color>
-    <color name="widget_muted">#FF99B6A8</color>
-    <color name="widget_warn">#FFFF7A6B</color>
+    <!-- Light Mode: Porcelain-Jade Frosted Liquid Glass -->
+    <color name="widget_surface">#ECF4FAF7</color>
+    <color name="widget_accent">#FF128C50</color>
+    <color name="widget_ink">#FF0F2119</color>
+    <color name="widget_muted">#FF566E63</color>
+    <color name="widget_warn">#FFD93B3B</color>
 </resources>

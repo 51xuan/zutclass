@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark Mode: Smoked Obsidian-Emerald Liquid Glass -->
+    <color name="widget_surface">#E4091410</color>
+    <color name="widget_accent">#FF22E57A</color>
+    <color name="widget_ink">#FFF3FAF6</color>
+    <color name="widget_muted">#FF99B6A8</color>
+    <color name="widget_warn">#FFFF7A6B</color>
+</resources>

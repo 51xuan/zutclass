@@ -1,7 +1,7 @@
 name: zutclass
 description: "中原工学院（ZUT）课程表、宿舍电费、校历、空教室与校园生活助手"
 publish_to: 'none'
-version: 3.5.0+19
+version: 3.5.1+20
 
 environment:
   sdk: ^3.10.0

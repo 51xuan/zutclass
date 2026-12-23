@@ -1,21 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Smoked obsidian-emerald translucent liquid glass body -->
+    <!-- Light Mode: Frosted porcelain-jade translucent liquid glass -->
     <item>
         <shape android:shape="rectangle">
             <gradient
                 android:angle="315"
-                android:startColor="#E80F241B"
-                android:centerColor="#E609130F"
-                android:endColor="#EC050B09"
+                android:startColor="#F0F8FCF9"
+                android:centerColor="#ECF1F8F4"
+                android:endColor="#E8E7F3ED"
                 android:type="linear"/>
             <corners android:radius="24dp"/>
             <stroke
                 android:width="1dp"
-                android:color="#4022E57A"/>
+                android:color="#38128C50"/>
         </shape>
     </item>
-    <!-- Subtle top-left specular glass sheen inset -->
+    <!-- Crisp white upper specular glass sheen -->
     <item
         android:top="1dp"
         android:left="1dp"
@@ -24,15 +24,15 @@
         <shape android:shape="rectangle">
             <gradient
                 android:angle="270"
-                android:startColor="#26FFFFFF"
-                android:centerColor="#05FFFFFF"
+                android:startColor="#CCFFFFFF"
+                android:centerColor="#28FFFFFF"
                 android:endColor="#00FFFFFF"
-                android:centerY="0.28"
+                android:centerY="0.32"
                 android:type="linear"/>
             <corners android:radius="23dp"/>
             <stroke
-                android:width="0.7dp"
-                android:color="#24FFFFFF"/>
+                android:width="0.8dp"
+                android:color="#B3FFFFFF"/>
         </shape>
     </item>
 </layer-list>

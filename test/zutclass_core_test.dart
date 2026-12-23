@@ -633,6 +633,21 @@ void main() {
       expect(planned.first.title, '15 分钟后上课 · 高等数学');
       expect(planned.first.triggerAt, DateTime(2026, 9, 7, 8, 15));
       expect(planned.first.body, contains('3号教学组团 302'));
+
+      // Custom arbitrary lead minutes (e.g., 42 minutes)
+      final customPlanned = ClassReminderPlanner.buildUpcoming(
+        courses: courses,
+        bells: ZutBellPresets.longhu,
+        semesterStart: semesterStart,
+        adjustments: [holidayOff],
+        leadMinutes: 42,
+        campusLabel: '龙湖校区',
+        now: DateTime(2026, 9, 7, 7, 0),
+        horizonDays: 3,
+      );
+      expect(customPlanned, hasLength(1));
+      expect(customPlanned.first.title, '42 分钟后上课 · 高等数学');
+      expect(customPlanned.first.triggerAt, DateTime(2026, 9, 7, 7, 48));
     });
   });
 }
