@@ -47,11 +47,15 @@ class ElectricityReading {
 }
 
 class ElectricityProfile {
+  static const String defaultProxyUrl =
+      'https://zut-electricity-proxy.yousuobaobao.workers.dev';
+
   const ElectricityProfile({
-    this.building = '南苑10号楼',
-    this.roomNo = '512',
+    this.building = '北苑7号楼B照明',
+    this.roomNo = 'B512',
     this.lowThresholdKwh = 15.0,
     this.channelName = '易校园 / 完美校园',
+    this.ecProxyUrl = defaultProxyUrl,
     this.shiroJID = '',
     this.ecPlatform = 'DING_TALK_H5',
     this.meterType = EcMeterType.lighting,
@@ -75,6 +79,9 @@ class ElectricityProfile {
   final double lowThresholdKwh;
   final String channelName;
 
+  // ECampus relay proxy (Plan 3: zero-capture shared ZUT electricity server)
+  final String ecProxyUrl;
+
   // ECampus (application.xiaofubao.com/app/electric/*) native configuration
   final String shiroJID;
   final String ecPlatform;
@@ -96,7 +103,11 @@ class ElectricityProfile {
 
   final List<ElectricityReading> readings;
 
+  bool get hasEcProxy => ecProxyUrl.trim().isNotEmpty;
+
   bool get hasEcAuth => shiroJID.trim().isNotEmpty;
+
+  bool get hasAutoElectricity => hasEcProxy || hasEcAuth || hasCustomEndpoint;
 
   bool get hasEcRoomCodes =>
       ecAreaId.trim().isNotEmpty &&
@@ -174,6 +185,7 @@ class ElectricityProfile {
     String? roomNo,
     double? lowThresholdKwh,
     String? channelName,
+    String? ecProxyUrl,
     String? shiroJID,
     String? ecPlatform,
     EcMeterType? meterType,
@@ -196,6 +208,7 @@ class ElectricityProfile {
       roomNo: roomNo ?? this.roomNo,
       lowThresholdKwh: lowThresholdKwh ?? this.lowThresholdKwh,
       channelName: channelName ?? this.channelName,
+      ecProxyUrl: ecProxyUrl ?? this.ecProxyUrl,
       shiroJID: shiroJID ?? this.shiroJID,
       ecPlatform: ecPlatform ?? this.ecPlatform,
       meterType: meterType ?? this.meterType,
@@ -220,6 +233,7 @@ class ElectricityProfile {
     'roomNo': roomNo,
     'lowThresholdKwh': lowThresholdKwh,
     'channelName': channelName,
+    'ecProxyUrl': ecProxyUrl,
     'shiroJID': shiroJID,
     'ecPlatform': ecPlatform,
     'meterType': meterType.name,
@@ -253,6 +267,7 @@ class ElectricityProfile {
       roomNo: '${json['roomNo'] ?? '512'}',
       lowThresholdKwh: (json['lowThresholdKwh'] as num?)?.toDouble() ?? 15.0,
       channelName: '${json['channelName'] ?? '易校园 / 完美校园'}',
+      ecProxyUrl: '${json['ecProxyUrl'] ?? defaultProxyUrl}',
       shiroJID: '${json['shiroJID'] ?? ''}',
       ecPlatform: '${json['ecPlatform'] ?? 'DING_TALK_H5'}',
       meterType: EcMeterType.fromName(json['meterType'] as String?),

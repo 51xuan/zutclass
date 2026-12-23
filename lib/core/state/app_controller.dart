@@ -244,6 +244,13 @@ class AppController extends ChangeNotifier {
         _electricity = ElectricityProfile.fromJson(
           Map<String, dynamic>.from(jsonDecode(elecRaw) as Map),
         );
+        if (_electricity.ecProxyUrl.trim().isEmpty &&
+            !_electricity.hasEcAuth &&
+            !_electricity.hasCustomEndpoint) {
+          _electricity = _electricity.copyWith(
+            ecProxyUrl: ElectricityProfile.defaultProxyUrl,
+          );
+        }
       } catch (_) {}
     }
 

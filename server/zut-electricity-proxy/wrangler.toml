@@ -1,0 +1,10 @@
+name = "zut-electricity-proxy"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+[vars]
+EC_PLATFORM = "DING_TALK_H5"
+
+# 部署后请执行：
+#   npx wrangler secret put SHIRO_JID
+# （切勿把真实的 shiroJID 明文写进本文件并提交到 GitHub！）

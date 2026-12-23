@@ -379,7 +379,7 @@ void main() {
       expect(school.schoolName, '中原工学院');
 
       // Auto-discovers bound dorm when only shiroJID is filled
-      const profile = ElectricityProfile(shiroJID: 'demo-token');
+      const profile = ElectricityProfile(ecProxyUrl: '', shiroJID: 'demo-token');
       final res = await ZutElectricityService.fetchFromProfile(
         profile,
         client: client,
@@ -486,6 +486,71 @@ void main() {
       expect(r2.unit, '元');
       expect(r2.meterHint, '空调电');
       expect(r2.roomHint, contains('南苑8号楼 304'));
+    });
+
+    test('supports Plan 3 relay proxy without local shiroJID', () async {
+      http.Response utf8Json(Object obj) => http.Response.bytes(
+        utf8.encode(jsonEncode(obj)),
+        200,
+        headers: const {'content-type': 'application/json; charset=utf-8'},
+      );
+
+      final client = MockClient((req) async {
+        if (req.url.path == '/health') {
+          return utf8Json({
+            'ok': true,
+            'configured': true,
+            'schoolCode': '10465',
+            'schoolName': '中原工学院',
+          });
+        }
+        if (req.url.path == '/api/areas') {
+          return utf8Json({
+            'ok': true,
+            'rows': [
+              {'code': 'N1', 'name': '龙湖校区北苑'},
+              {'code': 'S1', 'name': '龙湖校区南苑'},
+            ],
+          });
+        }
+        if (req.url.path == '/api/surplus') {
+          expect(req.url.queryParameters['roomCode'], 'B512');
+          return utf8Json({
+            'ok': true,
+            'surplus': 53.2,
+            'amount': 31.92,
+            'roomName': '北苑7#-B512照明',
+          });
+        }
+        return utf8Json({'ok': false, 'message': 'not found'});
+      });
+
+      final info = await ZutElectricityService.checkProxyHealth(
+        proxyUrl: 'https://zut-elec.example.workers.dev/',
+        client: client,
+      );
+      expect(info.schoolName, '中原工学院');
+
+      final areas = await ZutElectricityService.queryAreas(
+        proxyUrl: 'https://zut-elec.example.workers.dev',
+        client: client,
+      );
+      expect(areas, hasLength(2));
+      expect(areas.first.name, '龙湖校区北苑');
+
+      const profile = ElectricityProfile(
+        ecProxyUrl: 'https://zut-elec.example.workers.dev',
+        ecAreaId: 'N1',
+        ecBuildingCode: 'B7L',
+        ecFloorCode: 'F5',
+        ecRoomCode: 'B512',
+      );
+      final res = await ZutElectricityService.fetchFromProfile(
+        profile,
+        client: client,
+      );
+      expect(res.kwh, closeTo(53.2, 0.01));
+      expect(res.roomName, '北苑7#-B512照明');
     });
   });
 }

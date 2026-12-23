@@ -223,6 +223,82 @@ class ZutElectricityService {
     }
   }
 
+  /// Normalize a user-supplied relay base URL (strips trailing slash).
+  static String normalizeProxyUrl(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+    return trimmed.replaceAll(RegExp(r'/+$'), '');
+  }
+
+  /// GET request to our lightweight ZUT electricity relay (`server/zut-electricity-proxy`).
+  static Future<Map<String, dynamic>> _proxyGet(
+    String proxyUrl,
+    String path, {
+    Map<String, String> query = const {},
+    http.Client? client,
+  }) async {
+    final base = normalizeProxyUrl(proxyUrl);
+    final parsedBase = Uri.tryParse(base);
+    if (parsedBase == null || !parsedBase.hasScheme) {
+      throw const ECampusException('中转服务地址格式无效，请以 https:// 或 http:// 开头');
+    }
+    final uri = Uri.parse('$base$path').replace(
+      queryParameters: query.isEmpty ? null : query,
+    );
+
+    final httpClient = client ?? http.Client();
+    final owns = client == null;
+    try {
+      final response = await httpClient
+          .get(uri, headers: const {'Accept': 'application/json'})
+          .timeout(const Duration(seconds: 12));
+      final text = utf8.decode(response.bodyBytes, allowMalformed: true).trim();
+      Map<String, dynamic> decoded;
+      try {
+        final raw = jsonDecode(text);
+        if (raw is! Map) {
+          throw const ECampusException('中转服务返回了非 JSON 对象，请检查服务地址');
+        }
+        decoded = Map<String, dynamic>.from(raw);
+      } on ECampusException {
+        rethrow;
+      } catch (_) {
+        throw ECampusException(
+          '中转服务返回非 JSON（HTTP ${response.statusCode}），请确认地址正确',
+        );
+      }
+      if (decoded['ok'] == true) {
+        return decoded;
+      }
+      final code = _parseInt(decoded['statusCode']);
+      final msg = '${decoded['message'] ?? ''}'.trim();
+      throw ECampusException(
+        msg.isNotEmpty ? msg : '中转服务查询失败（状态码 ${code ?? response.statusCode}）',
+        statusCode: code,
+      );
+    } on ECampusException {
+      rethrow;
+    } on TimeoutException {
+      throw const ECampusException('连接电费中转服务超时（12秒），请检查网络或服务状态');
+    } on SocketException {
+      throw const ECampusException('无法连接电费中转服务，请检查网络或地址是否正确');
+    } finally {
+      if (owns) httpClient.close();
+    }
+  }
+
+  /// `GET /health` -> verifies the relay server and returns matched school info.
+  static Future<ECampusSchoolInfo> checkProxyHealth({
+    required String proxyUrl,
+    http.Client? client,
+  }) async {
+    final json = await _proxyGet(proxyUrl, '/health', client: client);
+    return ECampusSchoolInfo(
+      schoolCode: '${json['schoolCode'] ?? ''}'.trim(),
+      schoolName: '${json['schoolName'] ?? '中原工学院'}'.trim(),
+    );
+  }
+
   /// `getCoutomConfig` -> verify shiroJID and fetch bound school info.
   static Future<ECampusSchoolInfo> fetchSchoolInfo({
     required String shiroJID,
@@ -287,11 +363,21 @@ class ZutElectricityService {
 
   /// `queryArea` -> dynamic list of campuses / meter zones (`type`: 1 lighting, 2 AC).
   static Future<List<ECampusOption>> queryAreas({
-    required String shiroJID,
+    String shiroJID = '',
+    String proxyUrl = '',
     String platform = 'DING_TALK_H5',
     int type = 1,
     http.Client? client,
   }) async {
+    if (normalizeProxyUrl(proxyUrl).isNotEmpty) {
+      final json = await _proxyGet(
+        proxyUrl,
+        '/api/areas',
+        query: {'type': '$type'},
+        client: client,
+      );
+      return _parseProxyOptions(json['rows']);
+    }
     final json = await _ecRequest(
       'queryArea',
       {'type': '$type'},
@@ -315,11 +401,21 @@ class ZutElectricityService {
 
   /// `queryBuilding` -> dynamic list of dorm buildings in `areaId`.
   static Future<List<ECampusOption>> queryBuildings({
-    required String shiroJID,
+    String shiroJID = '',
+    String proxyUrl = '',
     required String areaId,
     String platform = 'DING_TALK_H5',
     http.Client? client,
   }) async {
+    if (normalizeProxyUrl(proxyUrl).isNotEmpty) {
+      final json = await _proxyGet(
+        proxyUrl,
+        '/api/buildings',
+        query: {'areaId': areaId},
+        client: client,
+      );
+      return _parseProxyOptions(json['rows']);
+    }
     final json = await _ecRequest(
       'queryBuilding',
       {'areaId': areaId},
@@ -346,12 +442,22 @@ class ZutElectricityService {
 
   /// `queryFloor` -> dynamic list of floors in `(areaId, buildingCode)`.
   static Future<List<ECampusOption>> queryFloors({
-    required String shiroJID,
+    String shiroJID = '',
+    String proxyUrl = '',
     required String areaId,
     required String buildingCode,
     String platform = 'DING_TALK_H5',
     http.Client? client,
   }) async {
+    if (normalizeProxyUrl(proxyUrl).isNotEmpty) {
+      final json = await _proxyGet(
+        proxyUrl,
+        '/api/floors',
+        query: {'areaId': areaId, 'buildingCode': buildingCode},
+        client: client,
+      );
+      return _parseProxyOptions(json['rows']);
+    }
     final json = await _ecRequest(
       'queryFloor',
       {'areaId': areaId, 'buildingCode': buildingCode},
@@ -375,13 +481,27 @@ class ZutElectricityService {
 
   /// `queryRoom` -> dynamic list of rooms on `(areaId, buildingCode, floorCode)`.
   static Future<List<ECampusOption>> queryRooms({
-    required String shiroJID,
+    String shiroJID = '',
+    String proxyUrl = '',
     required String areaId,
     required String buildingCode,
     required String floorCode,
     String platform = 'DING_TALK_H5',
     http.Client? client,
   }) async {
+    if (normalizeProxyUrl(proxyUrl).isNotEmpty) {
+      final json = await _proxyGet(
+        proxyUrl,
+        '/api/rooms',
+        query: {
+          'areaId': areaId,
+          'buildingCode': buildingCode,
+          'floorCode': floorCode,
+        },
+        client: client,
+      );
+      return _parseProxyOptions(json['rows']);
+    }
     final json = await _ecRequest(
       'queryRoom',
       {
@@ -408,9 +528,21 @@ class ZutElectricityService {
     ].where((e) => e.code.isNotEmpty).toList();
   }
 
+  static List<ECampusOption> _parseProxyOptions(dynamic rawRows) {
+    final rows = rawRows is List ? rawRows : const [];
+    return [
+      for (final item in rows.whereType<Map>())
+        ECampusOption(
+          code: _pickStr(Map<String, dynamic>.from(item), ['code', 'id']),
+          name: _pickStr(Map<String, dynamic>.from(item), ['name', 'code']),
+        ),
+    ].where((e) => e.code.isNotEmpty).toList();
+  }
+
   /// `queryRoomSurplus` -> fetch live remaining electricity / balance for room.
   static Future<ElectricityFetchResult> queryRoomSurplus({
-    required String shiroJID,
+    String shiroJID = '',
+    String proxyUrl = '',
     required String areaId,
     required String buildingCode,
     required String floorCode,
@@ -419,6 +551,31 @@ class ZutElectricityService {
     String sourceLabel = '易校园自动同步',
     http.Client? client,
   }) async {
+    if (normalizeProxyUrl(proxyUrl).isNotEmpty) {
+      final json = await _proxyGet(
+        proxyUrl,
+        '/api/surplus',
+        query: {
+          'areaId': areaId,
+          'buildingCode': buildingCode,
+          'floorCode': floorCode,
+          'roomCode': roomCode,
+        },
+        client: client,
+      );
+      final surplusVal = _parseDouble(json['surplus']);
+      final amountVal = _parseDouble(json['amount']);
+      final value = surplusVal ?? amountVal;
+      if (value == null) {
+        throw const ECampusException('中转服务返回成功，但未包含有效电量/余额数值');
+      }
+      return ElectricityFetchResult(
+        kwh: value,
+        amount: amountVal,
+        roomName: '${json['roomName'] ?? ''}'.trim(),
+        source: sourceLabel,
+      );
+    }
     final json = await _ecRequest(
       'queryRoomSurplus',
       {
@@ -451,12 +608,30 @@ class ZutElectricityService {
   }
 
   /// Unified entry called by `AppController.syncElectricityNow()`:
-  /// 1) Native 易校园 (`shiroJID`) — uses saved room codes or auto-discovers via `queryBind`
-  /// 2) Fallback: advanced custom HTTP URL / Header / Payload
+  /// 1) Plan 3: Relay proxy (`ecProxyUrl`) — zero-capture, zero-ad, school-wide
+  /// 2) Direct 易校园 (`shiroJID`) — saved room codes or auto `queryBind`
+  /// 3) Fallback: advanced custom HTTP URL / Header / Payload
   static Future<ElectricityFetchResult> fetchFromProfile(
     ElectricityProfile profile, {
     http.Client? client,
   }) async {
+    if (profile.hasEcProxy) {
+      if (!profile.hasEcRoomCodes) {
+        throw const ECampusException(
+          '已填写中转服务地址，请点击「宿舍设置 → 在线选房」选择你的校区、楼栋、楼层与房间',
+        );
+      }
+      return queryRoomSurplus(
+        proxyUrl: profile.ecProxyUrl,
+        areaId: profile.ecAreaId,
+        buildingCode: profile.ecBuildingCode,
+        floorCode: profile.ecFloorCode,
+        roomCode: profile.ecRoomCode,
+        sourceLabel: '中工电费中转同步',
+        client: client,
+      );
+    }
+
     if (profile.hasEcAuth) {
       final sourceLabel = '易校园（${profile.meterType.label}）';
       if (profile.hasEcRoomCodes) {
