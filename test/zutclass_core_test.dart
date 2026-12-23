@@ -327,52 +327,49 @@ void main() {
     });
 
     test('queries ECampus hierarchy, surplus, and handles 233/598 errors', () async {
+      http.Response utf8Json(Object obj) => http.Response.bytes(
+        utf8.encode(jsonEncode(obj)),
+        200,
+        headers: const {'content-type': 'application/json; charset=utf-8'},
+      );
+
       final client = MockClient((req) async {
         expect(req.headers['Cookie'], 'shiroJID=demo-token');
         final path = req.url.path;
         if (path.endsWith('/getCoutomConfig')) {
-          return http.Response(
-            jsonEncode({
-              'success': true,
-              'data': {'schoolCode': '10465', 'schoolName': '中原工学院'},
-            }),
-            200,
-          );
+          return utf8Json({
+            'success': true,
+            'data': {'schoolCode': '10465', 'schoolName': '中原工学院'},
+          });
         }
         if (path.endsWith('/queryBind')) {
-          return http.Response(
-            jsonEncode({
-              'success': true,
-              'rows': [
-                {
-                  'areaId': 'A1',
-                  'areaName': '龙湖校区',
-                  'buildingCode': 'B10',
-                  'buildingName': '南苑10号楼',
-                  'floorCode': 'F5',
-                  'floorName': '5层',
-                  'roomCode': 'R512',
-                  'displayRoomName': '南苑10号楼-512',
-                },
-              ],
-            }),
-            200,
-          );
-        }
-        if (path.endsWith('/queryRoomSurplus')) {
-          return http.Response(
-            jsonEncode({
-              'success': true,
-              'data': {
-                'surplus': 46.8,
-                'amount': 28.08,
+          return utf8Json({
+            'success': true,
+            'rows': [
+              {
+                'areaId': 'A1',
+                'areaName': '龙湖校区',
+                'buildingCode': 'B10',
+                'buildingName': '南苑10号楼',
+                'floorCode': 'F5',
+                'floorName': '5层',
+                'roomCode': 'R512',
                 'displayRoomName': '南苑10号楼-512',
               },
-            }),
-            200,
-          );
+            ],
+          });
         }
-        return http.Response('{"success":false,"statusCode":233}', 200);
+        if (path.endsWith('/queryRoomSurplus')) {
+          return utf8Json({
+            'success': true,
+            'data': {
+              'surplus': 46.8,
+              'amount': 28.08,
+              'displayRoomName': '南苑10号楼-512',
+            },
+          });
+        }
+        return utf8Json({'success': false, 'statusCode': 233});
       });
 
       final school = await ZutElectricityService.fetchSchoolInfo(
@@ -392,10 +389,7 @@ void main() {
 
       // Token expired (statusCode 233)
       final expiredClient = MockClient(
-        (_) async => http.Response(
-          jsonEncode({'success': false, 'statusCode': 233, 'message': ''}),
-          200,
-        ),
+        (_) async => utf8Json({'success': false, 'statusCode': 233, 'message': ''}),
       );
       await expectLater(
         () => ZutElectricityService.queryAreas(
@@ -413,7 +407,11 @@ void main() {
 
       // Non-JSON / container error (598)
       final htmlClient = MockClient(
-        (_) async => http.Response('<html>容器不存在</html>', 200),
+        (_) async => http.Response.bytes(
+          utf8.encode('<html>容器不存在</html>'),
+          200,
+          headers: const {'content-type': 'text/html; charset=utf-8'},
+        ),
       );
       await expectLater(
         () => ZutElectricityService.queryAreas(
