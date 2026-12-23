@@ -76,6 +76,22 @@ class ElectricityFetchResult {
   final double? amount;
 }
 
+class ElectricityOcrResult {
+  const ElectricityOcrResult({
+    this.kwh,
+    this.roomHint = '',
+    this.meterHint = '',
+    this.unit = '度',
+    this.rawText = '',
+  });
+
+  final double? kwh;
+  final String roomHint;
+  final String meterHint;
+  final String unit;
+  final String rawText;
+}
+
 /// Port of `ArisuMika520/ECampusElectricity` (`application.xiaofubao.com/app/electric/*`)
 /// for Zhongyuan University of Technology (ZUT) 易校园 / 完美校园 electricity queries,
 /// plus fallback support for user-defined custom HTTP endpoints and manual entry.
@@ -559,6 +575,128 @@ class ZutElectricityService {
     } finally {
       if (owns) httpClient.close();
     }
+  }
+
+  /// Parses offline Chinese OCR text from a 易校园 / 完美校园 dorm electricity
+  /// screenshot, filtering out clock times, dates, and preset recharge amounts.
+  static ElectricityOcrResult parseElectricityOcrText(String rawText) {
+    final cleaned = rawText.replaceAll('\r', '\n').trim();
+    if (cleaned.isEmpty) return const ElectricityOcrResult();
+
+    final lines = cleaned
+        .split('\n')
+        .map((l) => l.trim())
+        .where((l) => l.isNotEmpty)
+        .toList();
+
+    double? value;
+    var unit = '度';
+
+    // 1. Explicit kWh / degree patterns (same line or adjacent next line)
+    final degSameLine = RegExp(
+      r'(?:剩余电量|可用电量|当前电量|剩余度数|电量余额|购电余量|剩余电费)?[^\d\n]{0,6}(-?\d+(?:\.\d{1,3})?)\s*(?:度|kwh|kw·h|千瓦时)',
+      caseSensitive: false,
+    );
+    for (final line in lines) {
+      final m = degSameLine.firstMatch(line);
+      if (m != null) {
+        final v = double.tryParse(m.group(1)!);
+        if (v != null && v >= 0 && v < 10000) {
+          value = v;
+          unit = '度';
+          break;
+        }
+      }
+    }
+
+    // 2. Multi-line layout: "剩余电量" / "剩余电费" / "当前余额" followed by number on next 1-2 lines
+    if (value == null) {
+      final labelRe = RegExp(
+        r'(?:剩余电量|可用电量|当前电量|剩余度数|剩余电费|电费余额|账户余额|当前余额|可用余额)',
+      );
+      final numOnlyRe = RegExp(r'^[¥￥]?\s*(-?\d+(?:\.\d{1,3})?)\s*(度|元|kwh)?$', caseSensitive: false);
+      for (var i = 0; i < lines.length; i++) {
+        if (!labelRe.hasMatch(lines[i])) continue;
+        // Same line after label
+        final after = lines[i].replaceFirst(labelRe, '');
+        final inlineNum = RegExp(r'(-?\d+(?:\.\d{1,3})?)').firstMatch(after);
+        if (inlineNum != null) {
+          final v = double.tryParse(inlineNum.group(1)!);
+          if (v != null && v >= 0 && v < 10000) {
+            value = v;
+            unit = lines[i].contains('元') || lines[i].contains('余额') || lines[i].contains('电费')
+                ? (lines[i].contains('度') ? '度' : '元')
+                : '度';
+            break;
+          }
+        }
+        // Check next 1..2 lines
+        for (var j = i + 1; j <= i + 2 && j < lines.length; j++) {
+          final m = numOnlyRe.firstMatch(lines[j]);
+          if (m != null) {
+            final v = double.tryParse(m.group(1)!);
+            if (v != null && v >= 0 && v < 10000) {
+              value = v;
+              final u = (m.group(2) ?? '').toLowerCase();
+              if (u == '元' || (u.isEmpty && (lines[i].contains('电费') || lines[i].contains('余额')))) {
+                unit = '元';
+              }
+              break;
+            }
+          }
+        }
+        if (value != null) break;
+      }
+    }
+
+    // 3. Fallback: decimal number (e.g. 42.68) ignoring preset recharge amounts & timestamps
+    if (value == null) {
+      const presetRecharges = {10, 20, 30, 50, 100, 200, 300, 500};
+      for (final line in lines) {
+        if (RegExp(r'\d{1,2}:\d{2}|20\d{2}[-/年]|%').hasMatch(line)) continue;
+        final m = RegExp(r'(?:^|[^\d])(\d+\.\d{1,2})(?:[^\d]|$)').firstMatch(line);
+        if (m != null) {
+          final v = double.tryParse(m.group(1)!);
+          final isPreset =
+              v != null &&
+              v == v.roundToDouble() &&
+              presetRecharges.contains(v.toInt());
+          if (v != null && v >= 0 && v < 5000 && !isPreset) {
+            value = v;
+            if (line.contains('元') || line.contains('¥') || line.contains('￥')) {
+              unit = '元';
+            }
+            break;
+          }
+        }
+      }
+    }
+
+    // 4. Detect dorm building / room hint
+    var roomHint = '';
+    final roomRe = RegExp(
+      r'(?:[南北东西中]苑|[龙湖中原航空港]+校区)?[^\s，。,]{0,8}(?:号楼|号公寓|公寓|宿舍|组团|栋)[\s\-·]*[A-Za-z]?\d{3,4}',
+    );
+    final rm = roomRe.firstMatch(cleaned);
+    if (rm != null) {
+      roomHint = rm.group(0)!.replaceAll(RegExp(r'\s+'), ' ').trim();
+    }
+
+    // 5. Detect meter type hint
+    var meterHint = '';
+    if (cleaned.contains('空调')) {
+      meterHint = '空调电';
+    } else if (cleaned.contains('照明')) {
+      meterHint = '照明电';
+    }
+
+    return ElectricityOcrResult(
+      kwh: value,
+      roomHint: roomHint,
+      meterHint: meterHint,
+      unit: unit,
+      rawText: cleaned,
+    );
   }
 
   /// Extracts kWh from common 易校园/完美校园/新开普 JSON or HTML responses.

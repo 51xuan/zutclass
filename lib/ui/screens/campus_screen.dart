@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import 'package:provider/provider.dart';
@@ -20,16 +22,22 @@ class CampusScreen extends StatefulWidget {
     super.key,
     this.initialSubTab = 0,
     this.onSubTabChanged,
+    this.pendingSharedImagePath,
+    this.onSharedImageHandled,
   });
 
   final int initialSubTab;
   final ValueChanged<int>? onSubTabChanged;
+  final String? pendingSharedImagePath;
+  final VoidCallback? onSharedImageHandled;
 
   @override
   State<CampusScreen> createState() => _CampusScreenState();
 }
 
 class _CampusScreenState extends State<CampusScreen> {
+  static const _ocrChannel = MethodChannel('cn.edu.zut.zutclass/ocr');
+
   late int _subTab = widget.initialSubTab;
   int _elecDays = 7;
   String _mapQuery = '';
@@ -37,6 +45,13 @@ class _CampusScreenState extends State<CampusScreen> {
   String _buildingFilter = '全部楼栋';
   int _sectionFilter = 1;
   bool _onlyFreeClassrooms = true;
+  bool _runningOcr = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleSharedImageCheck();
+  }
 
   @override
   void didUpdateWidget(covariant CampusScreen oldWidget) {
@@ -44,6 +59,21 @@ class _CampusScreenState extends State<CampusScreen> {
     if (widget.initialSubTab != oldWidget.initialSubTab) {
       _subTab = widget.initialSubTab;
     }
+    if (widget.pendingSharedImagePath != null &&
+        widget.pendingSharedImagePath != oldWidget.pendingSharedImagePath) {
+      _scheduleSharedImageCheck();
+    }
+  }
+
+  void _scheduleSharedImageCheck() {
+    final path = widget.pendingSharedImagePath;
+    if (path == null || path.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      widget.onSharedImageHandled?.call();
+      final controller = context.read<AppController>();
+      _importElectricityFromImagePath(context, controller, path);
+    });
   }
 
   @override
@@ -139,7 +169,7 @@ class _CampusScreenState extends State<CampusScreen> {
                                 ? '易校园接口已绑定 · ${elec.meterType.label}'
                                 : (elec.hasCustomEndpoint
                                       ? '已配置自定义电费接口'
-                                      : '支持打开易校园速查、手动记一笔，或填入 shiroJID 自动刷新'),
+                                      : '支持易校园截图/分享离线识别导入，或手动记一笔'),
                             style: TextStyle(
                               fontSize: 11,
                               color: scheme.onSurfaceVariant,
@@ -224,10 +254,25 @@ class _CampusScreenState extends State<CampusScreen> {
                   children: [
                     Expanded(
                       child: FilledButton.icon(
-                        onPressed: () =>
-                            _openRecordKwhDialog(context, controller),
-                        icon: const Icon(Icons.edit_note_rounded, size: 18),
-                        label: const Text('记一笔电量'),
+                        onPressed: _runningOcr
+                            ? null
+                            : () => _pickScreenshotAndImportElectricity(
+                                context,
+                                controller,
+                              ),
+                        icon: _runningOcr
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(
+                                Icons.document_scanner_outlined,
+                                size: 18,
+                              ),
+                        label: Text(_runningOcr ? '离线识别中...' : '截图导入电费'),
                       ),
                     ),
                     const SizedBox(width: 10),
@@ -274,7 +319,7 @@ class _CampusScreenState extends State<CampusScreen> {
                                 Icons.open_in_new_rounded,
                                 size: 18,
                               ),
-                              label: const Text('打开易校园 App'),
+                              label: const Text('打开易校园'),
                             ),
                     ),
                   ],
@@ -284,25 +329,39 @@ class _CampusScreenState extends State<CampusScreen> {
                   spacing: 8,
                   runSpacing: 6,
                   children: [
+                    ActionChip(
+                      avatar: const Icon(Icons.edit_note_rounded, size: 15),
+                      label: const Text('手动记一笔'),
+                      onPressed: () =>
+                          _openRecordKwhDialog(context, controller),
+                    ),
                     if (elec.hasEcAuth || elec.hasCustomEndpoint)
                       ActionChip(
                         avatar: const Icon(Icons.open_in_new_rounded, size: 15),
-                        label: const Text('打开易校园 App'),
+                        label: const Text('打开易校园'),
                         onPressed: () => _openYxyApp(context),
                       ),
                     ActionChip(
                       avatar: const Icon(Icons.content_paste_go_rounded, size: 15),
-                      label: const Text('剪贴板速记余额'),
+                      label: const Text('剪贴板速记'),
                       onPressed: () =>
                           _quickRecordFromClipboard(context, controller),
                     ),
                     ActionChip(
                       avatar: const Icon(Icons.tune_rounded, size: 15),
-                      label: const Text('自动查电配置'),
+                      label: const Text('高级接口'),
                       onPressed: () =>
                           _openElectricityConfigDialog(context, controller),
                     ),
                   ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '小技巧：在易校园电费页截屏后，直接点系统「分享 → 中工课表」可 1 秒离线识别入账！',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: scheme.onSurfaceVariant,
+                  ),
                 ),
               ],
             ),
@@ -1210,6 +1269,175 @@ class _CampusScreenState extends State<CampusScreen> {
                   ),
                 ),
               ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickScreenshotAndImportElectricity(
+    BuildContext context,
+    AppController controller,
+  ) async {
+    if (kIsWeb) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('离线截图 OCR 需在安卓手机上使用，电脑端可先点「手动记一笔」测试')),
+      );
+      return;
+    }
+    try {
+      final picker = ImagePicker();
+      final picked = await picker.pickImage(source: ImageSource.gallery);
+      if (picked == null || !context.mounted) return;
+      await _importElectricityFromImagePath(context, controller, picked.path);
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('选择截图失败：$e')));
+      }
+    }
+  }
+
+  Future<void> _importElectricityFromImagePath(
+    BuildContext context,
+    AppController controller,
+    String imagePath,
+  ) async {
+    if (_runningOcr) return;
+    setState(() => _runningOcr = true);
+    String recognizedText = '';
+    try {
+      recognizedText =
+          await _ocrChannel.invokeMethod<String>('recognizeText', {
+            'path': imagePath,
+          }) ??
+          '';
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('离线文字识别失败：$e')));
+      }
+      return;
+    } finally {
+      if (mounted) setState(() => _runningOcr = false);
+    }
+
+    if (!context.mounted) return;
+    final parsed = ZutElectricityService.parseElectricityOcrText(
+      recognizedText,
+    );
+
+    final valCtrl = TextEditingController(
+      text: parsed.kwh == null ? '' : parsed.kwh!.toStringAsFixed(2),
+    );
+    var updateRoom = parsed.roomHint.isNotEmpty;
+    var isRecharge = false;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: Text(
+            parsed.kwh != null ? '已从易校园截图识别电费' : '未能自动定位度数，请核对原文',
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: valCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  decoration: InputDecoration(
+                    labelText:
+                        '识别到的当前电量（${parsed.unit}${parsed.meterHint.isEmpty ? '' : ' · ${parsed.meterHint}'}）',
+                    hintText: '例如 41.25',
+                  ),
+                ),
+                if (parsed.roomHint.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    value: updateRoom,
+                    onChanged: (v) => setLocal(() => updateRoom = v ?? false),
+                    title: Text('同步更新宿舍名称：${parsed.roomHint}'),
+                  ),
+                ],
+                SwitchListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('这是刚充完电的截图'),
+                  subtitle: const Text('勾选后不计入日均耗电'),
+                  value: isRecharge,
+                  onChanged: (v) => setLocal(() => isRecharge = v),
+                ),
+                if (parsed.rawText.isNotEmpty)
+                  ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    title: const Text(
+                      '查看截图识别原文',
+                      style: TextStyle(fontSize: 12.5),
+                    ),
+                    children: [
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: Theme.of(
+                            ctx,
+                          ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.45),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          parsed.rawText,
+                          style: const TextStyle(fontSize: 11.5, height: 1.4),
+                        ),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                final v = double.tryParse(valCtrl.text.trim());
+                if (v == null || v < 0) return;
+                if (updateRoom && parsed.roomHint.isNotEmpty) {
+                  await controller.updateElectricityProfile(
+                    controller.electricity.copyWith(
+                      ecRoomName: parsed.roomHint,
+                    ),
+                  );
+                }
+                final src = parsed.meterHint.isNotEmpty
+                    ? '易校园截图识别（${parsed.meterHint}）'
+                    : '易校园截图识别';
+                await controller.addElectricityReading(
+                  v,
+                  source: src,
+                  isRecharge: isRecharge,
+                );
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('已入账：剩余 ${v.toStringAsFixed(2)} ${parsed.unit}'),
+                    ),
+                  );
+                }
+              },
+              child: const Text('确认入账'),
             ),
           ],
         ),

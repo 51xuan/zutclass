@@ -456,5 +456,36 @@ void main() {
       expect(snap.freeRoomsForRange(1, 2).first.name, '3号教学楼0102右');
       expect(snap.freeRoomsForRange(9, 10), hasLength(2));
     });
+
+    test('parses 易校园 electricity screenshot OCR text accurately', () {
+      const sample1 = '''
+17:58 5G 66%
+电费充值
+龙湖校区南苑10号楼512
+照明电
+剩余电量
+42.68
+度
+充值金额
+20元  50元  100元  200元
+''';
+      final r1 = ZutElectricityService.parseElectricityOcrText(sample1);
+      expect(r1.kwh, closeTo(42.68, 0.01));
+      expect(r1.unit, '度');
+      expect(r1.meterHint, '照明电');
+      expect(r1.roomHint, contains('南苑10号楼512'));
+
+      const sample2 = '''
+13:20
+空调电表 · 南苑8号楼 304
+剩余电费: 35.40元
+立即缴费 50元 100元
+''';
+      final r2 = ZutElectricityService.parseElectricityOcrText(sample2);
+      expect(r2.kwh, closeTo(35.40, 0.01));
+      expect(r2.unit, '元');
+      expect(r2.meterHint, '空调电');
+      expect(r2.roomHint, contains('南苑8号楼 304'));
+    });
   });
 }

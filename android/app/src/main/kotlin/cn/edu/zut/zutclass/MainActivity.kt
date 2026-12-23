@@ -9,6 +9,9 @@ import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import android.webkit.CookieManager
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -17,20 +20,61 @@ import java.io.FileOutputStream
 
 class MainActivity : FlutterActivity() {
     private var pendingRoute: String? = null
+    private var pendingSharedImage: String? = null
     private var navChannel: MethodChannel? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        pendingRoute = intent?.getStringExtra("zut_route")
+        handleIncomingIntent(intent, notifyFlutter = false)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        handleIncomingIntent(intent, notifyFlutter = true)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?, notifyFlutter: Boolean) {
+        if (intent == null) return
+
         val route = intent.getStringExtra("zut_route")
         if (!route.isNullOrBlank()) {
             pendingRoute = route
-            navChannel?.invokeMethod("onRoute", route)
+            if (notifyFlutter) {
+                navChannel?.invokeMethod("onRoute", route)
+            }
+        }
+
+        if (intent.action == Intent.ACTION_SEND && intent.type?.startsWith("image/") == true) {
+            val sharedUri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(Intent.EXTRA_STREAM)
+            }
+            if (sharedUri != null) {
+                val cachedPath = copyUriToCache(sharedUri)
+                if (cachedPath != null) {
+                    pendingSharedImage = cachedPath
+                    if (notifyFlutter) {
+                        navChannel?.invokeMethod("onSharedImage", cachedPath)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun copyUriToCache(uri: Uri): String? {
+        return try {
+            val outFile = File(cacheDir, "shared_elec_${System.currentTimeMillis()}.jpg")
+            contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(outFile).use { output ->
+                    input.copyTo(output)
+                }
+            } ?: return null
+            outFile.absolutePath
+        } catch (_: Throwable) {
+            null
         }
     }
 
@@ -42,13 +86,56 @@ class MainActivity : FlutterActivity() {
             "cn.edu.zut.zutclass/navigation",
         ).also { channel ->
             channel.setMethodCallHandler { call, result ->
-                if (call.method == "getInitialRoute") {
-                    val r = pendingRoute
-                    pendingRoute = null
-                    result.success(r)
-                } else {
-                    result.notImplemented()
+                when (call.method) {
+                    "getInitialRoute" -> {
+                        val r = pendingRoute
+                        pendingRoute = null
+                        result.success(r)
+                    }
+                    "getInitialSharedImage" -> {
+                        val img = pendingSharedImage
+                        pendingSharedImage = null
+                        result.success(img)
+                    }
+                    else -> result.notImplemented()
                 }
+            }
+        }
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "cn.edu.zut.zutclass/ocr",
+        ).setMethodCallHandler { call, result ->
+            if (call.method == "recognizeText") {
+                val path = call.argument<String>("path") ?: ""
+                if (path.isBlank()) {
+                    result.error("ARG_ERROR", "Missing image path", null)
+                    return@setMethodCallHandler
+                }
+                try {
+                    val uri = if (path.startsWith("content://") || path.startsWith("file://")) {
+                        Uri.parse(path)
+                    } else {
+                        Uri.fromFile(File(path))
+                    }
+                    val image = InputImage.fromFilePath(applicationContext, uri)
+                    val recognizer = TextRecognition.getClient(
+                        ChineseTextRecognizerOptions.Builder().build(),
+                    )
+                    recognizer.process(image)
+                        .addOnSuccessListener { visionText ->
+                            recognizer.close()
+                            result.success(visionText.text)
+                        }
+                        .addOnFailureListener { e ->
+                            recognizer.close()
+                            result.error("OCR_ERROR", e.message ?: "OCR failed", null)
+                        }
+                } catch (e: Throwable) {
+                    result.error("OCR_ERROR", e.message ?: "OCR init failed", null)
+                }
+            } else {
+                result.notImplemented()
             }
         }
 
@@ -102,7 +189,6 @@ class MainActivity : FlutterActivity() {
                             opened = true
                             break
                         } catch (_: Throwable) {
-                            // Retry without explicit package constraint in case handler uses an alias
                             try {
                                 val genericIntent = Intent(Intent.ACTION_VIEW, Uri.parse(rawUri)).apply {
                                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

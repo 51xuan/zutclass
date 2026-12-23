@@ -48,6 +48,7 @@ class _MainShellState extends State<MainShell> {
   int _index = 0;
   int _studySubTab = 0;
   int _campusSubTab = 0;
+  String? _pendingSharedImagePath;
 
   @override
   void initState() {
@@ -56,6 +57,8 @@ class _MainShellState extends State<MainShell> {
       _navChannel.setMethodCallHandler((call) async {
         if (call.method == 'onRoute' && call.arguments is String) {
           _applyExternalRoute(call.arguments as String);
+        } else if (call.method == 'onSharedImage' && call.arguments is String) {
+          _handleSharedImage(call.arguments as String);
         }
       });
       _navChannel
@@ -66,7 +69,24 @@ class _MainShellState extends State<MainShell> {
             }
           })
           .catchError((_) {});
+      _navChannel
+          .invokeMethod<String>('getInitialSharedImage')
+          .then((path) {
+            if (path != null && path.isNotEmpty) {
+              _handleSharedImage(path);
+            }
+          })
+          .catchError((_) {});
     }
+  }
+
+  void _handleSharedImage(String path) {
+    if (!mounted) return;
+    setState(() {
+      _pendingSharedImagePath = path;
+      _campusSubTab = 0;
+      _index = 3;
+    });
   }
 
   void _applyExternalRoute(String route) {
@@ -148,6 +168,10 @@ class _MainShellState extends State<MainShell> {
       CampusScreen(
         initialSubTab: _campusSubTab,
         onSubTabChanged: (t) => _campusSubTab = t,
+        pendingSharedImagePath: _pendingSharedImagePath,
+        onSharedImageHandled: () {
+          if (mounted) setState(() => _pendingSharedImagePath = null);
+        },
       ),
       const SettingsScreen(),
     ];
